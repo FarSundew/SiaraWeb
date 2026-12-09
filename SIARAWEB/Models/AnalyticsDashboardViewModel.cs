@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using SIARAWEB.Models;
 
 namespace SIARAWEB.Models
 {
@@ -57,6 +56,12 @@ namespace SIARAWEB.Models
         public decimal AvgDropoutPercentage { get; set; }
         public int HighRiskCount { get; set; }
         public bool IsHighRisk => AvgFailurePercentage >= 40.0m || HighRiskCount > 0;
+
+        // Lista de Verificación de Cumplimiento Documental (Checklist de Fases)
+        public string StatusInicial { get; set; } = "Pendiente";
+        public string StatusSeg1 { get; set; } = "Pendiente";
+        public string StatusSeg2 { get; set; } = "Pendiente";
+        public string StatusFinal { get; set; } = "Pendiente";
     }
 }
 

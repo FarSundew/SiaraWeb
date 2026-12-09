@@ -9,6 +9,8 @@
     var currentUserId = UserManager.GetUserId(User);
     string? jefeTitularId = ViewBag.JefeTitularId as string;
     bool yoSoyJefeTitular = User.IsInRole("Administrador") || (!string.IsNullOrEmpty(jefeTitularId) && currentUserId == jefeTitularId);
+    var revisoresIds = ViewBag.RevisoresIds as HashSet<string> ?? new HashSet<string>();
+    var adminsIds = ViewBag.AdminsIds as HashSet<string> ?? new HashSet<string>();
 }
 
 <div class="container-fluid mt-4">
@@ -118,8 +120,8 @@
                         {
                             int cantidadMaterias = docente.DocenteAsignaturas?.Count ?? 0;
                             bool esDeMiCarrera = docente.DepartamentoId == miDeptoId;
-                            bool esRevisor = await UserManager.IsInRoleAsync(docente, "JefeCarrera");
-                            bool esAdmin = await UserManager.IsInRoleAsync(docente, "Administrador") || await UserManager.IsInRoleAsync(docente, "JefeGeneral");
+                            bool esRevisor = revisoresIds.Contains(docente.Id);
+                            bool esAdmin = adminsIds.Contains(docente.Id);
                             bool esYo = docente.Id == currentUserId;
                             bool esJefeTitular = (!string.IsNullOrEmpty(jefeTitularId) && docente.Id == jefeTitularId)
                                                  || (docente.Departamento != null && docente.Departamento.HeadOfDepartmentId == docente.Id);
@@ -267,8 +269,25 @@
                     @Html.AntiForgeryToken()
                     <div class="modal-body p-4">
                         <div class="mb-3">
+                            <label class="form-label fw-bold" style="color: #112d60;">
+                                <i class="bi bi-buildings me-1"></i> Departamento / Carrera de Origen
+                            </label>
+                            <select class="form-select" id="filtroDeptoPrestamo">
+                                <option value="">-- Todos los Departamentos --</option>
+                                @if (ViewBag.Departamentos != null)
+                                {
+                                    foreach (var depto in (IEnumerable<SIARAWEB.Models.Departamento>)ViewBag.Departamentos)
+                                    {
+                                        <option value="@depto.Id">@depto.Name (@depto.Code)</option>
+                                    }
+                                }
+                            </select>
+                            <small class="text-muted d-block mt-1">Filtra la lista de profesores por su carrera o área de adscripción.</small>
+                        </div>
+
+                        <div class="mb-3">
                             <label class="form-label fw-bold" style="color: #112d60;">Docente a Solicitar en Préstamo</label>
-                            <select class="form-select" name="docenteId" required>
+                            <select class="form-select" name="docenteId" id="selectDocentePrestamo" required>
                                 <option value="">-- Selecciona el Docente --</option>
                                 @if (ViewBag.TodosDocentes != null)
                                 {
@@ -276,7 +295,7 @@
                                     {
                                         string deptoDocente = d.Departamento?.Code ?? d.Departamento?.Name ?? "Sin Depto";
                                         bool esExterno = d.DepartamentoId != miDeptoId;
-                                        <option value="@d.Id">
+                                        <option value="@d.Id" data-depto="@(d.DepartamentoId?.ToString() ?? "0")">
                                             @d.FullName (@deptoDocente) @(esExterno ? "★ Externo" : "(Adscrito)")
                                         </option>
                                     }
@@ -357,3 +376,24 @@
         </div>
     </div>
 </div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const filtroDepto = document.getElementById('filtroDeptoPrestamo');
+        const selectDocente = document.getElementById('selectDocentePrestamo');
+        if (filtroDepto && selectDocente) {
+            const allOptions = Array.from(selectDocente.querySelectorAll('option')).filter(o => o.value !== "");
+            filtroDepto.addEventListener('change', function () {
+                const deptoId = this.value;
+                selectDocente.innerHTML = '<option value="">-- Selecciona el Docente --</option>';
+                allOptions.forEach(opt => {
+                    const optDepto = opt.getAttribute('data-depto');
+                    if (!deptoId || optDepto === deptoId) {
+                        selectDocente.appendChild(opt.cloneNode(true));
+                    }
+                });
+                selectDocente.value = '';
+            });
+        }
+    });
+</script>

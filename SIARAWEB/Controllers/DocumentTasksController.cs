@@ -4,49 +4,165 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SIARAWEB.Data;
 using SIARAWEB.Models;
+using SIARAWEB.Services;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
 namespace SIARAWEB.Controllers
 {
-    // ?? 1. A NIVEL CONTROLADOR: Solo exige estar autenticado (no bloquea al docente)
     [Authorize]
     public class DocumentTasksController : Controller
     {
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
+        private readonly IAcademicPeriodService _academicPeriodService;
 
-        public DocumentTasksController(ApplicationDbContext context, UserManager<ApplicationUser> userManager)
+        public DocumentTasksController(
+            ApplicationDbContext context, 
+            UserManager<ApplicationUser> userManager,
+            IAcademicPeriodService academicPeriodService)
         {
             _context = context;
             _userManager = userManager;
+            _academicPeriodService = academicPeriodService;
+        }
+
+        private async Task<bool> CanManageDepartmentAsync(int departamentoId)
+        {
+            if (User.IsInRole("Administrador") || User.IsInRole("JefeGeneral"))
+                return true;
+
+            var user = await _userManager.GetUserAsync(User);
+            return user?.DepartamentoId.HasValue == true && user.DepartamentoId.Value == departamentoId;
+        }
+
+        private async Task<AcademicPeriod?> ResolveOrCreatePeriodAsync(int? academicPeriodId, string? semestre, int? anio)
+        {
+            AcademicPeriod? period = null;
+
+            // 1. Prioridad absoluta al ID del Periodo existente
+            if (academicPeriodId.HasValue && academicPeriodId.Value > 0)
+            {
+                period = await _context.AcademicPeriods.FindAsync(academicPeriodId.Value);
+                if (period != null) return period;
+            }
+
+            // 2. Si no viene ID pero vienen semestre y año, estandarizar a la nomenclatura oficial TecNM
+            if (!string.IsNullOrWhiteSpace(semestre) && anio.HasValue)
+            {
+                string semClean = semestre.Trim();
+                bool esEneroJunio = semClean.Contains("Enero", StringComparison.OrdinalIgnoreCase)
+                                 || semClean.Contains("Primer", StringComparison.OrdinalIgnoreCase);
+
+                // Estandarización oficial: Solo "Enero - Junio" o "Agosto - Diciembre" (eliminando "Julio - Diciembre")
+                string canonicalSemestre = esEneroJunio ? "Enero - Junio" : "Agosto - Diciembre";
+                string targetPeriodName = $"{canonicalSemestre} {anio.Value}".Trim();
+
+                period = await _context.AcademicPeriods
+                    .FirstOrDefaultAsync(p => p.Name.ToLower() == targetPeriodName.ToLower());
+
+                // Reutilizar y normalizar si existía con variante "Julio - Diciembre"
+                if (period == null && !esEneroJunio)
+                {
+                    string legacyName = $"Julio - Diciembre {anio.Value}";
+                    period = await _context.AcademicPeriods
+                        .FirstOrDefaultAsync(p => p.Name.ToLower() == legacyName.ToLower());
+                    if (period != null)
+                    {
+                        period.Name = targetPeriodName;
+                        period.StartDate = new DateTime(anio.Value, 8, 1);
+                        await _context.SaveChangesAsync();
+                        return period;
+                    }
+                }
+
+                if (period == null)
+                {
+                    int y = anio.Value;
+                    DateTime startDate = esEneroJunio ? new DateTime(y, 1, 1) : new DateTime(y, 8, 1);
+                    DateTime endDate = esEneroJunio ? new DateTime(y, 6, 30) : new DateTime(y, 12, 31);
+                    bool esVigenteHoy = DateTime.Now >= startDate && DateTime.Now <= endDate;
+
+                    // Desactivar periodos previos solo si el nuevo es realmente el vigente hoy
+                    if (esVigenteHoy)
+                    {
+                        var activosPrevios = await _context.AcademicPeriods.Where(p => p.IsActive).ToListAsync();
+                        foreach (var p in activosPrevios)
+                        {
+                            p.IsActive = false;
+                        }
+                    }
+
+                    period = new AcademicPeriod
+                    {
+                        Name = targetPeriodName,
+                        StartDate = startDate,
+                        EndDate = endDate,
+                        IsActive = esVigenteHoy
+                    };
+                    _context.AcademicPeriods.Add(period);
+                    await _context.SaveChangesAsync();
+                }
+            }
+
+            if (period == null)
+            {
+                period = await _academicPeriodService.GetActivePeriodAsync();
+            }
+
+            return period;
         }
 
         // =========================================================================
         // BANDEJA DEL DOCENTE (Estilo Classroom / Teams)
         // =========================================================================
-        // ?? 2. ACCESO PARA DOCENTES (y Jefes que dan clase)
         [Authorize(Roles = "Docente,JefeCarrera,Administrador")]
-        public async Task<IActionResult> DocenteTasks()
+        public async Task<IActionResult> DocenteTasks(int? periodoId)
         {
             var user = await _userManager.GetUserAsync(User);
-            if (user == null) return Forbid();
+            if (user == null) return Challenge();
 
-            // 1. Obtener asignaturas del docente (y departamentos donde imparte clases)
+            // 1. Cargar todos los periodos académicos disponibles para el selector histórico
+            var allPeriods = await _context.AcademicPeriods
+                .AsNoTracking()
+                .OrderByDescending(p => p.StartDate)
+                .ToListAsync();
+            ViewBag.AllPeriods = allPeriods;
+
+            AcademicPeriod? targetPeriod = null;
+            if (periodoId.HasValue && periodoId.Value > 0)
+            {
+                targetPeriod = allPeriods.FirstOrDefault(p => p.Id == periodoId.Value);
+            }
+
+            if (targetPeriod == null)
+            {
+                targetPeriod = await _academicPeriodService.GetActivePeriodAsync()
+                    ?? allPeriods.FirstOrDefault(p => p.IsActive)
+                    ?? allPeriods.FirstOrDefault();
+            }
+
+            int targetPeriodId = targetPeriod?.Id ?? 0;
+            ViewBag.SelectedPeriodId = targetPeriodId;
+            ViewBag.SelectedPeriodName = targetPeriod?.Name ?? "Periodo Actual";
+            ViewBag.IsHistorical = targetPeriod != null && !targetPeriod.IsActive;
+
             var misMaterias = await _context.DocenteAsignaturas
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(da => da.Subject)
                     .ThenInclude(s => s!.Departamento)
                 .Include(da => da.Subject)
-                    .ThenInclude(s => s!.Documents!)
+                    .ThenInclude(s => s!.Documents!.Where(d => d.DocumentTask != null && d.DocumentTask.AcademicPeriodId == targetPeriodId))
                         .ThenInclude(d => d.DocumentTask)
                 .Include(da => da.Subject)
-                    .ThenInclude(s => s!.AcademicTrackings!)
+                    .ThenInclude(s => s!.AcademicTrackings!.Where(t => t.DocumentTask != null && t.DocumentTask.AcademicPeriodId == targetPeriodId))
                         .ThenInclude(t => t.DocumentTask)
-                .Where(da => da.DocenteId == user.Id)
+                .Where(da => da.DocenteId == user.Id && (targetPeriodId == 0 || da.AcademicPeriodId == targetPeriodId))
                 .ToListAsync();
 
-            // Identificar los departamentos a los que pertenecen sus asignaturas o su departamento base
             var deptosDelDocente = misMaterias
                 .Where(da => da.Subject != null)
                 .Select(da => da.Subject!.DepartamentoId)
@@ -58,11 +174,22 @@ namespace SIARAWEB.Controllers
                 deptosDelDocente.Add(user.DepartamentoId.Value);
             }
 
-            // 2. Tareas activas únicamente de los departamentos donde el docente tiene materias o adscripción
-            var tareas = await _context.DocumentTasks
+            var tareasQuery = _context.DocumentTasks
+                .AsNoTracking()
                 .Include(t => t.AcademicPeriod)
                 .Include(t => t.Departamento)
-                .Where(t => t.IsActive && deptosDelDocente.Contains(t.DepartamentoId))
+                .Where(t => deptosDelDocente.Contains(t.DepartamentoId));
+
+            if (targetPeriodId > 0)
+            {
+                tareasQuery = tareasQuery.Where(t => t.AcademicPeriodId == targetPeriodId);
+            }
+            else
+            {
+                tareasQuery = tareasQuery.Where(t => t.IsActive);
+            }
+
+            var tareas = await tareasQuery
                 .OrderByDescending(t => t.DueDate)
                 .ThenBy(t => t.Departamento != null ? t.Departamento.Name : "")
                 .ToListAsync();
@@ -81,11 +208,12 @@ namespace SIARAWEB.Controllers
         {
             var user = await _userManager.GetUserAsync(User);
             var query = _context.DocumentTasks
+                .AsNoTracking()
                 .Include(t => t.AcademicPeriod)
                 .Include(t => t.Departamento)
                 .AsQueryable();
 
-            if (User.IsInRole("JefeCarrera") && user?.DepartamentoId != null)
+            if (User.IsInRole("JefeCarrera") && !User.IsInRole("Administrador") && user?.DepartamentoId != null)
             {
                 query = query.Where(t => t.DepartamentoId == user.DepartamentoId);
             }
@@ -99,11 +227,13 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Details(int id)
         {
             var task = await _context.DocumentTasks
+                .AsNoTracking()
                 .Include(t => t.AcademicPeriod)
                 .Include(t => t.Departamento)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (task == null) return NotFound();
+            if (!await CanManageDepartmentAsync(task.DepartamentoId)) return Forbid();
 
             return View(task);
         }
@@ -112,7 +242,11 @@ namespace SIARAWEB.Controllers
         [Authorize(Roles = "JefeCarrera,Administrador")]
         public async Task<IActionResult> Create()
         {
-            ViewBag.AcademicPeriods = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync();
+            ViewBag.AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync();
+            if (User.IsInRole("Administrador"))
+            {
+                ViewBag.Departamentos = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+            }
             return View();
         }
 
@@ -120,56 +254,44 @@ namespace SIARAWEB.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "JefeCarrera,Administrador")]
-        public async Task<IActionResult> Create(string title, int? academicPeriodId, string? semestre, int? anio, string phaseType, DateTime dueDate, string? description)
+        public async Task<IActionResult> Create(string title, int? academicPeriodId, string? semestre, int? anio, string phaseType, DateTime dueDate, string? description, int? departamentoId)
         {
             if (string.IsNullOrWhiteSpace(title))
             {
                 ModelState.AddModelError("", "El título de la entrega es obligatorio.");
-                ViewBag.AcademicPeriods = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync();
+                ViewBag.AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync();
+                if (User.IsInRole("Administrador"))
+                    ViewBag.Departamentos = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
                 return View();
             }
 
             var user = await _userManager.GetUserAsync(User);
-            var departamentoId = user?.DepartamentoId ?? 1;
+            int? targetDeptoId = (User.IsInRole("Administrador") && departamentoId.HasValue && departamentoId.Value > 0)
+                ? departamentoId.Value
+                : user?.DepartamentoId;
 
-            AcademicPeriod? period = null;
-            if (!string.IsNullOrWhiteSpace(semestre) && anio.HasValue)
+            if (!targetDeptoId.HasValue)
             {
-                string periodName = $"{semestre.Trim()} {anio.Value}".Trim();
-                period = await _context.AcademicPeriods
-                    .FirstOrDefaultAsync(p => p.Name.ToLower() == periodName.ToLower());
-
-                if (period == null)
-                {
-                    bool esEneroJunio = periodName.Contains("Enero", StringComparison.OrdinalIgnoreCase)
-                                     || periodName.Contains("Primer", StringComparison.OrdinalIgnoreCase);
-                    int y = anio.Value;
-                    period = new AcademicPeriod
-                    {
-                        Name = periodName,
-                        StartDate = esEneroJunio ? new DateTime(y, 1, 1) : new DateTime(y, 7, 1),
-                        EndDate = esEneroJunio ? new DateTime(y, 6, 30) : new DateTime(y, 12, 31),
-                        IsActive = true
-                    };
-                    _context.AcademicPeriods.Add(period);
-                    await _context.SaveChangesAsync();
-                }
-            }
-            else if (academicPeriodId.HasValue && academicPeriodId.Value > 0)
-            {
-                period = await _context.AcademicPeriods.FindAsync(academicPeriodId.Value);
+                var firstDepto = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Id).FirstOrDefaultAsync();
+                targetDeptoId = firstDepto?.Id;
             }
 
-            if (period == null)
+            if (!targetDeptoId.HasValue)
             {
-                period = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                         ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+                ModelState.AddModelError("", "No hay un departamento válido asignado o registrado para publicar esta tarea.");
+                ViewBag.AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync();
+                if (User.IsInRole("Administrador"))
+                    ViewBag.Departamentos = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+                return View();
             }
 
+            var period = await ResolveOrCreatePeriodAsync(academicPeriodId, semestre, anio);
             if (period == null)
             {
                 ModelState.AddModelError("", "Debes seleccionar un Periodo Escolar válido.");
-                ViewBag.AcademicPeriods = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync();
+                ViewBag.AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync();
+                if (User.IsInRole("Administrador"))
+                    ViewBag.Departamentos = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
                 return View();
             }
 
@@ -180,25 +302,25 @@ namespace SIARAWEB.Controllers
                 PhaseType = phaseType,
                 DueDate = dueDate,
                 AcademicPeriodId = period.Id,
-                DepartamentoId = departamentoId,
+                DepartamentoId = targetDeptoId.Value,
                 IsActive = true,
                 CreatedAt = DateTime.Now
             };
 
             _context.DocumentTasks.Add(nuevaTarea);
-            await _context.SaveChangesAsync();
 
             // NOTIFICACIONES (Importantes: Nueva entrega pendiente)
             var docentesAfectados = await _context.DocenteAsignaturas
-                .Include(da => da.Subject)
-                .Where(da => da.AcademicPeriodId == period.Id && da.Subject != null && da.Subject.DepartamentoId == departamentoId)
+                .AsNoTracking()
+                .Where(da => da.AcademicPeriodId == period.Id && da.Subject != null && da.Subject.DepartamentoId == targetDeptoId.Value)
                 .Select(da => da.DocenteId)
                 .Distinct()
                 .ToListAsync();
-            
+
+            var notifications = new List<Notification>(docentesAfectados.Count);
             foreach (var docId in docentesAfectados)
             {
-                var notif = new Notification
+                notifications.Add(new Notification
                 {
                     UserId = docId,
                     Message = "Nueva Tarea: " + nuevaTarea.Title + " - Vence: " + nuevaTarea.DueDate.ToString("dd/MMM/yyyy HH:mm"),
@@ -206,9 +328,13 @@ namespace SIARAWEB.Controllers
                     CreatedAt = DateTime.Now,
                     IsRead = false,
                     Type = "Importante"
-                };
-                _context.Notifications.Add(notif);
+                });
             }
+            if (notifications.Count > 0)
+            {
+                _context.Notifications.AddRange(notifications);
+            }
+
             await _context.SaveChangesAsync();
 
             TempData["Success"] = "Tarea/Buzón de entrega publicado exitosamente.";
@@ -220,12 +346,14 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Edit(int id)
         {
             var task = await _context.DocumentTasks
+                .AsNoTracking()
                 .Include(t => t.AcademicPeriod)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (task == null) return NotFound();
+            if (!await CanManageDepartmentAsync(task.DepartamentoId)) return Forbid();
 
-            ViewBag.AcademicPeriods = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync();
+            ViewBag.AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync();
             return View(task);
         }
 
@@ -237,36 +365,14 @@ namespace SIARAWEB.Controllers
         {
             var task = await _context.DocumentTasks.FindAsync(id);
             if (task == null) return NotFound();
+            if (!await CanManageDepartmentAsync(task.DepartamentoId)) return Forbid();
 
-            AcademicPeriod? period = null;
-            if (!string.IsNullOrWhiteSpace(semestre) && anio.HasValue)
+            var period = await ResolveOrCreatePeriodAsync(academicPeriodId, semestre, anio);
+
+            if (!string.IsNullOrWhiteSpace(title))
             {
-                string periodName = $"{semestre.Trim()} {anio.Value}".Trim();
-                period = await _context.AcademicPeriods
-                    .FirstOrDefaultAsync(p => p.Name.ToLower() == periodName.ToLower());
-
-                if (period == null)
-                {
-                    bool esEneroJunio = periodName.Contains("Enero", StringComparison.OrdinalIgnoreCase)
-                                     || periodName.Contains("Primer", StringComparison.OrdinalIgnoreCase);
-                    int y = anio.Value;
-                    period = new AcademicPeriod
-                    {
-                        Name = periodName,
-                        StartDate = esEneroJunio ? new DateTime(y, 1, 1) : new DateTime(y, 7, 1),
-                        EndDate = esEneroJunio ? new DateTime(y, 6, 30) : new DateTime(y, 12, 31),
-                        IsActive = true
-                    };
-                    _context.AcademicPeriods.Add(period);
-                    await _context.SaveChangesAsync();
-                }
+                task.Title = title.Trim();
             }
-            else if (academicPeriodId.HasValue && academicPeriodId.Value > 0)
-            {
-                period = await _context.AcademicPeriods.FindAsync(academicPeriodId.Value);
-            }
-
-            task.Title = title.Trim();
             task.Description = description;
             task.PhaseType = phaseType;
             task.DueDate = dueDate;
@@ -288,14 +394,14 @@ namespace SIARAWEB.Controllers
         [Authorize(Roles = "JefeCarrera,Administrador")]
         public async Task<IActionResult> Delete(int id)
         {
-            var task = await _context.DocumentTasks
-                .Include(t => t.Documents)
-                .Include(t => t.AcademicTrackings)
-                .FirstOrDefaultAsync(t => t.Id == id);
-
+            var task = await _context.DocumentTasks.FindAsync(id);
             if (task == null) return NotFound();
+            if (!await CanManageDepartmentAsync(task.DepartamentoId)) return Forbid();
 
-            if (task.Documents.Any() || task.AcademicTrackings.Any())
+            bool hasDeliveries = await _context.Documents.AnyAsync(d => d.DocumentTaskId == id)
+                              || await _context.AcademicTrackings.AnyAsync(t => t.DocumentTaskId == id);
+
+            if (hasDeliveries)
             {
                 TempData["Error"] = "No se puede eliminar la tarea porque ya cuenta con entregas registradas.";
                 return RedirectToAction(nameof(Index));
@@ -313,19 +419,23 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Review(int id)
         {
             var task = await _context.DocumentTasks
+                .AsNoTracking()
                 .Include(t => t.AcademicPeriod)
                 .Include(t => t.Departamento)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (task == null) return NotFound();
+            if (!await CanManageDepartmentAsync(task.DepartamentoId)) return Forbid();
 
-                        var asignaciones = await _context.DocenteAsignaturas
+            var asignaciones = await _context.DocenteAsignaturas
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(da => da.Docente)
                 .Include(da => da.Subject)
                     .ThenInclude(s => s!.Documents!.Where(d => d.DocumentTaskId == id))
                 .Include(da => da.Subject)
                     .ThenInclude(s => s!.AcademicTrackings!.Where(at => at.DocumentTaskId == id))
-                .Where(da => da.AcademicPeriodId == task.AcademicPeriodId && da.Subject!.DepartamentoId == task.DepartamentoId)
+                .Where(da => da.AcademicPeriodId == task.AcademicPeriodId && da.Subject != null && da.Subject.DepartamentoId == task.DepartamentoId)
                 .OrderBy(da => da.Subject!.Name)
                 .ThenBy(da => da.Group)
                 .ToListAsync();
@@ -338,24 +448,27 @@ namespace SIARAWEB.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "JefeCarrera,Administrador")]
-                public async Task<IActionResult> ReviewDocument(int documentId, int taskId, string status, string? feedback)
+        public async Task<IActionResult> ReviewDocument(int documentId, int taskId, string status, string? feedback)
         {
             var document = await _context.Documents
                 .Include(d => d.Subject)
                 .Include(d => d.DocumentTask)
                 .FirstOrDefaultAsync(d => d.Id == documentId);
-                
+
             if (document != null)
             {
+                if (document.DocumentTask != null && !await CanManageDepartmentAsync(document.DocumentTask.DepartamentoId))
+                    return Forbid();
+
                 document.ApprovalStatus = status;
                 document.Feedback = feedback ?? string.Empty;
 
                 _context.Documents.Update(document);
-                
-                // NOTIFICACION AL DOCENTE
+
                 var docAsig = await _context.DocenteAsignaturas
+                    .AsNoTracking()
                     .FirstOrDefaultAsync(da => da.SubjectId == document.SubjectId && document.DocumentTask != null && da.AcademicPeriodId == document.DocumentTask.AcademicPeriodId);
-                    
+
                 if (docAsig != null)
                 {
                     var notif = new Notification
@@ -376,27 +489,29 @@ namespace SIARAWEB.Controllers
 
             return RedirectToAction(nameof(Review), new { id = taskId });
         }
-        
+
         [HttpPost]
         [Authorize(Roles = "JefeCarrera,Administrador")]
         [ValidateAntiForgeryToken]
-                public async Task<IActionResult> ReviewTracking(int trackingId, int taskId, string status, string? feedback)
+        public async Task<IActionResult> ReviewTracking(int trackingId, int taskId, string status, string? feedback)
         {
             var tracking = await _context.AcademicTrackings
                 .Include(t => t.Subject)
                 .Include(t => t.DocumentTask)
                 .FirstOrDefaultAsync(t => t.Id == trackingId);
-                
+
             if (tracking == null) return NotFound();
+            if (tracking.DocumentTask != null && !await CanManageDepartmentAsync(tracking.DocumentTask.DepartamentoId))
+                return Forbid();
 
             tracking.ApprovalStatus = status;
             tracking.Feedback = feedback;
             _context.Update(tracking);
-            
-            // NOTIFICACION AL DOCENTE
+
             var docAsig = await _context.DocenteAsignaturas
+                .AsNoTracking()
                 .FirstOrDefaultAsync(da => da.SubjectId == tracking.SubjectId && tracking.DocumentTask != null && da.AcademicPeriodId == tracking.DocumentTask.AcademicPeriodId);
-                
+
             if (docAsig != null)
             {
                 var notif = new Notification
@@ -430,34 +545,39 @@ namespace SIARAWEB.Controllers
             return RedirectToAction(nameof(Review), new { id = taskId });
         }
 
-                // GET: DocumentTasks/SubjectHistory/5
+        // GET: DocumentTasks/SubjectHistory/5
         [Authorize(Roles = "JefeCarrera,Administrador")]
         public async Task<IActionResult> SubjectHistory(int id)
         {
             var subject = await _context.Subjects
+                .AsNoTracking()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!)
                     .ThenInclude(da => da.Docente)
                 .FirstOrDefaultAsync(s => s.Id == id);
 
             if (subject == null) return NotFound();
+            if (!await CanManageDepartmentAsync(subject.DepartamentoId)) return Forbid();
 
             var documents = await _context.Documents
+                .AsNoTracking()
                 .Include(d => d.DocumentTask)
                 .Where(d => d.SubjectId == id && d.DocumentTaskId != null)
                 .ToListAsync();
-                
+
             var trackings = await _context.AcademicTrackings
+                .AsNoTracking()
                 .Include(t => t.DocumentTask)
                 .Where(t => t.SubjectId == id && t.DocumentTaskId != null)
                 .ToListAsync();
-                
+
             var taskIds = documents.Select(d => d.DocumentTaskId!.Value)
                 .Union(trackings.Select(t => t.DocumentTaskId!.Value))
                 .Distinct()
                 .ToList();
-                
+
             var tasks = await _context.DocumentTasks
+                .AsNoTracking()
                 .Where(t => taskIds.Contains(t.Id))
                 .OrderBy(t => t.DueDate)
                 .ToListAsync();

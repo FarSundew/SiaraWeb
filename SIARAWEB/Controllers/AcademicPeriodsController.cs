@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SIARAWEB.Data;
 using SIARAWEB.Models;
+using SIARAWEB.Services;
 
 namespace SIARAWEB.Controllers
 {
@@ -11,17 +12,50 @@ namespace SIARAWEB.Controllers
     public class AcademicPeriodsController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IAcademicPeriodService _academicPeriodService;
 
-        public AcademicPeriodsController(ApplicationDbContext context)
+        public AcademicPeriodsController(ApplicationDbContext context, IAcademicPeriodService academicPeriodService)
         {
             _context = context;
+            _academicPeriodService = academicPeriodService;
         }
 
         // GET: AcademicPeriods
-        public IActionResult Index()
+        public async Task<IActionResult> Index()
         {
             var config = PeriodConfig.Load();
+            var activePeriod = await _academicPeriodService.GetActivePeriodAsync();
+            ViewBag.ActivePeriodId = activePeriod?.Id ?? 0;
+            ViewBag.ActivePeriodName = activePeriod?.Name ?? "Sin Periodo Activo";
+            ViewBag.AllPeriods = await _academicPeriodService.GetAllPeriodsAsync();
             return View(config);
+        }
+
+        // POST: AcademicPeriods/SetActive
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SetActive(int id)
+        {
+            try
+            {
+                await _academicPeriodService.SetActivePeriodAsync(id);
+                TempData["Success"] = "El periodo académico activo se ha actualizado satisfactoriamente.";
+            }
+            catch (Exception ex)
+            {
+                TempData["Error"] = ex.Message;
+            }
+            return RedirectToAction(nameof(Index));
+        }
+
+        // POST: AcademicPeriods/SyncWithCurrentDate
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> SyncWithCurrentDate()
+        {
+            var active = await _academicPeriodService.GetActivePeriodAsync();
+            TempData["Success"] = $"El periodo escolar se sincronizó automáticamente con la fecha del calendario oficial: '{active.Name}'.";
+            return RedirectToAction(nameof(Index));
         }
 
         // POST: AcademicPeriods/UpdateNames

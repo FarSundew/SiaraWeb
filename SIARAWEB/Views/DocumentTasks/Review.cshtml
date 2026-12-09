@@ -86,7 +86,7 @@
                                         {
                                             @foreach (var doc in docsSubidos)
                                             {
-                                                string pdfUrl = doc.FilePath != "N/A" ? Url.Content("~/" + doc.FilePath.TrimStart('/')) : "";
+                                                string pdfUrl = doc.FilePath != "N/A" ? (Url.Action("ViewPdf", "Documents", new { id = doc.Id }) ?? "") : "";
                                                 <div class="d-flex justify-content-between align-items-center mb-2 p-2 rounded-3 bg-light border">
                                                     <div class="d-flex align-items-center gap-2">
                                                         <i class="bi bi-file-earmark-pdf-fill text-danger fs-5"></i>
@@ -101,7 +101,9 @@
                                                         {
                                                             <button type="button"
                                                                     class="btn btn-sm btn-primary py-0 px-2 fw-bold"
-                                                                    onclick="openPdfModal('@pdfUrl', '@doc.DocumentType.Replace("'", "\\'") - @(subject?.Name?.Replace("'", "\\'"))')"
+                                                                    data-pdf-url="@pdfUrl"
+                                                                    data-pdf-title="@($"{doc.DocumentType} - {subject?.Name}")"
+                                                                    onclick="openPdfModal(this.getAttribute('data-pdf-url'), this.getAttribute('data-pdf-title'))"
                                                                     title="Vista previa interactiva">
                                                                 <i class="bi bi-eye-fill me-1"></i>Ver
                                                             </button>

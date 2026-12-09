@@ -50,11 +50,11 @@
                 <table class="table table-bordered table-hover align-middle mb-0 text-center" style="font-size: 14px;">
                     <thead style="background-color: #f2f3f5; color: #112d60; font-weight: 900;">
                         <tr>
-                            <th style="width: 28%;" class="text-start ps-4">DOCUMENTO</th>
-                            <th style="width: 32%;">SUBIR / CORREGIR</th>
-                            <th style="width: 14%;">PUNTUALIDAD</th>
-                            <th style="width: 14%;">DICTAMEN JEFATURA</th>
-                            <th style="width: 12%;">VER ARCHIVO</th>
+                            <th scope="col" style="width: 28%;" class="text-start ps-4">DOCUMENTO</th>
+                            <th scope="col" style="width: 32%;">SUBIR / CORREGIR</th>
+                            <th scope="col" style="width: 14%;">PUNTUALIDAD</th>
+                            <th scope="col" style="width: 14%;">DICTAMEN JEFATURA</th>
+                            <th scope="col" style="width: 12%;">VER ARCHIVO</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -77,14 +77,14 @@
                                             <input type="hidden" name="documentType" value="@docName" />
                                             <input type="hidden" name="documentTaskId" value="@(task?.Id ?? 0)" />
 
-                                            <input type="file" name="file" class="form-control form-control-sm" accept=".pdf" style="max-width: 220px;" required />
-                                            <button type="submit" class="btn btn-sm text-white fw-bold px-3" style="background-color: #112d60;">
+                                            <input type="file" name="file" class="form-control form-control-sm" accept=".pdf" style="max-width: 220px;" aria-label="Seleccionar archivo PDF para @docName" required />
+                                            <button type="submit" class="btn btn-sm text-white fw-bold px-3 min-touch-target" style="background-color: #112d60;">
                                                 @(docSubido == null ? "Subir" : "Corregir")
                                             </button>
 
                                             @if (docName.ToLower().Contains("proy") || docName.ToLower().Contains("práct"))
                                             {
-                                                <button type="submit" name="isNotApplicable" value="true" class="btn btn-sm btn-secondary fw-bold" formnovalidate title="Marcar si no aplica">
+                                                <button type="submit" name="isNotApplicable" value="true" class="btn btn-sm btn-secondary fw-bold min-touch-target" formnovalidate title="Marcar si no aplica" aria-label="Marcar @docName como No Aplica">
                                                     N/A
                                                 </button>
                                             }
@@ -154,10 +154,12 @@
                                 <td>
                                     @if (docSubido != null && docSubido.FilePath != "N/A")
                                     {
-                                        string pdfUrl = Url.Content("~/" + docSubido.FilePath.TrimStart('/'));
+                                        string pdfUrl = Url.Action("ViewPdf", "Documents", new { id = docSubido.Id }) ?? "";
                                         <button type="button"
                                                 class="btn btn-sm btn-outline-primary fw-bold px-3 rounded-pill"
-                                                onclick="openUploadPdfModal('@pdfUrl', '@docName.Replace("'", "\\'")')">
+                                                data-pdf-url="@pdfUrl"
+                                                data-pdf-title="@docName"
+                                                onclick="openUploadPdfModal(this.getAttribute('data-pdf-url'), this.getAttribute('data-pdf-title'))">
                                             <i class="bi bi-eye-fill me-1"></i> Ver PDF
                                         </button>
                                     }
@@ -176,23 +178,23 @@
 </div>
 
 <!-- Modal Visor Interactivo de PDF -->
-<div class="modal fade" id="uploadPdfModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="uploadPdfModal" tabindex="-1" aria-labelledby="uploadPdfModalTitle" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
             <div class="modal-header text-white py-3 px-4" style="background-color: #112d60;">
                 <h6 class="modal-title fw-bold mb-0">
-                    <i class="bi bi-file-earmark-pdf-fill text-warning me-2"></i>
+                    <i class="bi bi-file-earmark-pdf-fill text-warning me-2" aria-hidden="true"></i>
                     <span id="uploadPdfModalTitle">Vista Previa del Documento</span>
                 </h6>
                 <div class="d-flex align-items-center gap-2">
-                    <a id="uploadPdfModalExt" href="#" target="_blank" class="btn btn-sm btn-light fw-bold rounded-pill px-3" style="color: #112d60;">
-                        <i class="bi bi-box-arrow-up-right me-1"></i> Abrir en Pestaña
+                    <a id="uploadPdfModalExt" href="#" target="_blank" class="btn btn-sm btn-light fw-bold rounded-pill px-3 min-touch-target" style="color: #112d60;">
+                        <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i> Abrir en Pestaña
                     </a>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close btn-close-white min-touch-target" data-bs-dismiss="modal" aria-label="Cerrar visor"></button>
                 </div>
             </div>
             <div class="modal-body p-0 bg-dark" style="height: 75vh;">
-                <iframe id="uploadPdfModalFrame" src="" style="width: 100%; height: 100%; border: none; background-color: #fff;"></iframe>
+                <iframe id="uploadPdfModalFrame" src="" title="Visor interactivo de evidencia PDF" style="width: 100%; height: 100%; border: none; background-color: #fff;"></iframe>
             </div>
         </div>
     </div>

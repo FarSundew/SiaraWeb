@@ -739,5 +739,18 @@ $RECYCLE.BIN/
 # Additional files built by Visual Studio
 
 # End of https://www.toptal.com/developers/gitignore/api/windows,visualstudio,visualstudiocode,aspnetcore,csharp
-S I A R A W E B / w w w r o o t / u p l o a d s /  
- 
+
+### SIARAWEB Custom Ignores ###
+_EXTERIOR_DEL_PROYECTO/
+publish_staging/
+App_Data/
+SIARAWEB/App_Data/
+SIARAWEB/wwwroot/uploads/
+*.csproj.user
+~$*
+repomix-output.xml
+tests/e2e/node_modules/
+tests/e2e/playwright-report/
+tests/e2e/test-results/
+tests/e2e/playwright-results.json
+tests/e2e/playwright-results.xml

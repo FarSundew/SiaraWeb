@@ -7,6 +7,10 @@ namespace SIARAWEB.Models
 {
     public class PeriodConfig
     {
+        private static readonly object FileLock = new();
+        private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
+        private static PeriodConfig? _cachedConfig;
+
         public string Periodo1 { get; set; } = "Enero - Junio";
         public string Periodo2 { get; set; } = "Julio - Diciembre";
         public string? PeriodoExtra { get; set; } = "";
@@ -16,25 +20,50 @@ namespace SIARAWEB.Models
 
         public static PeriodConfig Load()
         {
-            var path = GetFilePath();
-            if (File.Exists(path))
+            lock (FileLock)
             {
-                try
+                if (_cachedConfig != null)
                 {
-                    var json = File.ReadAllText(path);
-                    var cfg = JsonSerializer.Deserialize<PeriodConfig>(json);
-                    if (cfg != null) return cfg;
+                    return _cachedConfig.Clone();
                 }
-                catch { }
+
+                var path = GetFilePath();
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        var json = File.ReadAllText(path);
+                        var cfg = JsonSerializer.Deserialize<PeriodConfig>(json);
+                        if (cfg != null)
+                        {
+                            _cachedConfig = cfg;
+                            return cfg.Clone();
+                        }
+                    }
+                    catch (IOException ex)
+                    {
+                        System.Diagnostics.Trace.TraceWarning($"Error de lectura en period_settings.json: {ex.Message}");
+                    }
+                    catch (JsonException ex)
+                    {
+                        System.Diagnostics.Trace.TraceWarning($"JSON inválido en period_settings.json: {ex.Message}");
+                    }
+                }
+                return new PeriodConfig();
             }
-            return new PeriodConfig();
         }
 
         public void Save()
         {
-            var path = GetFilePath();
-            var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(path, json);
+            lock (FileLock)
+            {
+                var path = GetFilePath();
+                var tempPath = $"{path}.tmp";
+                var json = JsonSerializer.Serialize(this, SerializerOptions);
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, path, overwrite: true);
+                _cachedConfig = Clone();
+            }
         }
 
         public List<string> GetOpciones()
@@ -44,14 +73,19 @@ namespace SIARAWEB.Models
             if (!string.IsNullOrWhiteSpace(Periodo2)) list.Add(Periodo2.Trim());
             if (!string.IsNullOrWhiteSpace(PeriodoExtra))
             {
-                foreach (var item in PeriodoExtra.Split(',', System.StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (!string.IsNullOrWhiteSpace(item))
-                        list.Add(item.Trim());
-                }
+                list.AddRange(PeriodoExtra
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(s => !string.IsNullOrWhiteSpace(s)));
             }
             return list.Distinct().ToList();
         }
+
+        private PeriodConfig Clone() => new()
+        {
+            Periodo1 = Periodo1,
+            Periodo2 = Periodo2,
+            PeriodoExtra = PeriodoExtra
+        };
     }
 }
 

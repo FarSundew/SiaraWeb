@@ -15,25 +15,37 @@ namespace SIARAWEB.Controllers
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly PdfGeneratorService _pdfService;
+        private readonly IAcademicPeriodService _academicPeriodService;
 
-        public ReportsController(ApplicationDbContext context, UserManager<ApplicationUser> userManager, PdfGeneratorService pdfService)
+        public ReportsController(
+            ApplicationDbContext context, 
+            UserManager<ApplicationUser> userManager, 
+            PdfGeneratorService pdfService,
+            IAcademicPeriodService academicPeriodService)
         {
             _context = context;
             _userManager = userManager;
             _pdfService = pdfService;
+            _academicPeriodService = academicPeriodService;
         }
 
         public async Task<IActionResult> Index(int? periodoId, int? departamentoId, string? search, string? tab)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
             ViewBag.ActiveTab = string.IsNullOrWhiteSpace(tab) ? "kpi" : tab.Trim().ToLower();
 
             // 1. Definir Periodo con Cookie
             int? storedPeriodo = null;
             if (periodoId.HasValue)
             {
-                Response.Cookies.Append("SelectedPeriodoId", periodoId.Value.ToString(), new CookieOptions { Expires = DateTime.Now.AddDays(7) });
+                Response.Cookies.Append("SelectedPeriodoId", periodoId.Value.ToString(), new CookieOptions
+                {
+                    Expires = DateTimeOffset.UtcNow.AddDays(7),
+                    HttpOnly = true,
+                    Secure = true,
+                    SameSite = SameSiteMode.Lax
+                });
                 storedPeriodo = periodoId.Value;
             }
             else
@@ -42,12 +54,13 @@ namespace SIARAWEB.Controllers
                 if (int.TryParse(cookie, out int cId)) storedPeriodo = cId;
             }
 
-            var periodoActivo = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                                ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            var periodoActivo = await _academicPeriodService.GetActivePeriodAsync();
             int activePeriodId = storedPeriodo ?? periodoActivo?.Id ?? 0;
 
-            // 2. Consulta Base de Asignaturas
+            // 2. Consulta Base de Asignaturas (con SplitQuery y sin Tracking para evitar explosión cartesiana)
             var subjectQuery = _context.Subjects
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!.Where(da => da.AcademicPeriodId == activePeriodId)).ThenInclude(da => da.Docente)
                 .Include(s => s.Documents!.Where(d => d.DocumentTask != null && d.DocumentTask.AcademicPeriodId == activePeriodId)).ThenInclude(d => d.DocumentTask)
@@ -67,17 +80,17 @@ namespace SIARAWEB.Controllers
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                string cleanSearch = search.Trim().ToLower();
+                string cleanSearch = search.Trim();
                 subjectQuery = subjectQuery.Where(s =>
-                    s.Name.ToLower().Contains(cleanSearch) ||
-                    s.Code.ToLower().Contains(cleanSearch) ||
-                    (s.DocenteAsignaturas != null && s.DocenteAsignaturas.Any(da => da.Docente != null && da.Docente.FullName.ToLower().Contains(cleanSearch))));
+                    s.Name.Contains(cleanSearch) ||
+                    s.Code.Contains(cleanSearch) ||
+                    (s.DocenteAsignaturas != null && s.DocenteAsignaturas.Any(da => da.Docente != null && da.Docente.FullName.Contains(cleanSearch))));
             }
 
             var asignaturas = await subjectQuery.OrderBy(s => s.Name).ToListAsync();
 
             // 4. Armar el Semáforo
-            var listaSemaforo = new List<SemaforoRow>();
+            var listaSemaforo = new List<SemaforoRow>(asignaturas.Count);
             foreach (var materia in asignaturas)
             {
                 var item = new SemaforoRow
@@ -105,15 +118,30 @@ namespace SIARAWEB.Controllers
                 listaSemaforo.Add(item);
             }
 
-                        // 5. Armar la Sabana
-            var subjectIds = asignaturas.Select(s => s.Id).ToList();
-            var allTrackings = await _context.AcademicTrackings
-                .Include(t => t.DocumentTask)
-                .Where(t => subjectIds.Contains(t.SubjectId) && t.DocumentTask != null && t.DocumentTask.AcademicPeriodId == activePeriodId)
-                .ToListAsync();
+            // 5. Armar la Sábana reutilizando los seguimientos ya cargados en memoria
+            var allTrackings = asignaturas
+                .SelectMany(s => s.AcademicTrackings ?? Enumerable.Empty<AcademicTracking>())
+                .ToList();
+            var trackingsBySubject = allTrackings.ToLookup(t => t.SubjectId);
+
+            string EvaluarStatusChecklist(Subject s, string phaseType)
+            {
+                var docs = s.Documents?.Where(d => d.DocumentTask?.PhaseType == phaseType).ToList();
+                var tracks = s.AcademicTrackings?.Where(t => t.DocumentTask?.PhaseType == phaseType).ToList();
+                bool hasDocs = docs != null && docs.Any();
+                bool hasTracks = tracks != null && tracks.Any();
+
+                if (phaseType == "Inicial")
+                {
+                    return hasDocs ? "Entregado" : "Pendiente";
+                }
+                if (hasDocs && hasTracks) return "Entregado";
+                if (hasDocs || hasTracks) return "Parcial";
+                return "Pendiente";
+            }
 
             var listaSabana = asignaturas.Select(s => {
-                var subjectTrackings = allTrackings.Where(t => t.SubjectId == s.Id).ToList();
+                var subjectTrackings = trackingsBySubject[s.Id].ToList();
                 return new SabanaRow
                 {
                     SubjectId = s.Id,
@@ -124,19 +152,29 @@ namespace SIARAWEB.Controllers
                     AvgApprovalPercentage = subjectTrackings.Any() ? Math.Round(subjectTrackings.Average(t => t.ApprovalPercentage), 1) : 0m,
                     AvgFailurePercentage = subjectTrackings.Any() ? Math.Round(subjectTrackings.Average(t => t.FailurePercentage), 1) : 0m,
                     AvgDropoutPercentage = subjectTrackings.Any() ? Math.Round(subjectTrackings.Average(t => t.DropoutPercentage), 1) : 0m,
-                    HighRiskCount = subjectTrackings.Count(t => t.FailurePercentage >= 40.0m)
+                    HighRiskCount = subjectTrackings.Count(t => t.FailurePercentage >= 40.0m),
+                    StatusInicial = EvaluarStatusChecklist(s, "Inicial"),
+                    StatusSeg1 = EvaluarStatusChecklist(s, "Seguimiento1"),
+                    StatusSeg2 = EvaluarStatusChecklist(s, "Seguimiento2"),
+                    StatusFinal = EvaluarStatusChecklist(s, "Final")
                 };
             }).ToList();
 
-            // 6. Completar el ViewModel Unificado
+            // 6. Completar el ViewModel Unificado (incluyendo ColorFinal y categorías mutuamente excluyentes)
+            int entregasPendientes = listaSemaforo.Count(s =>
+                s.ColorInicial == "bg-secondary" && s.ColorSeg1 == "bg-secondary" && s.ColorSeg2 == "bg-secondary" && s.ColorFinal == "bg-secondary");
+            int entregasDesfasadas = listaSemaforo.Count(s =>
+                s.ColorInicial == "bg-danger" || s.ColorSeg1 == "bg-danger" || s.ColorSeg2 == "bg-danger" || s.ColorFinal == "bg-danger");
+            int entregasATiempo = listaSemaforo.Count - entregasPendientes - entregasDesfasadas;
+
             var vm = new AnalyticsDashboardViewModel
             {
                 ActivePeriodId = activePeriodId,
                 SelectedDepartamentoId = departamentoId,
                 SearchQuery = search,
-                AcademicPeriods = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync(),
-                Departamentos = await _context.Departamentos.OrderBy(d => d.Name).ToListAsync(),
-                
+                AcademicPeriods = await _context.AcademicPeriods.AsNoTracking().OrderByDescending(p => p.Id).ToListAsync(),
+                Departamentos = await _context.Departamentos.AsNoTracking().OrderBy(d => d.Name).ToListAsync(),
+
                 TotalAsignaturas = asignaturas.Count,
                 DocentesEvaluados = asignaturas.SelectMany(s => s.DocenteAsignaturas!).Select(da => da.DocenteId).Distinct().Count(),
                 PromedioAprobacion = allTrackings.Any() ? Math.Round(allTrackings.Average(t => t.ApprovalPercentage), 1) : 0,
@@ -145,10 +183,10 @@ namespace SIARAWEB.Controllers
                 AlertasRiesgo = listaSabana.Count(s => s.IsHighRisk),
 
                 SemaforoRows = listaSemaforo,
-                EntregasATiempo = listaSemaforo.Count(s => s.ColorInicial == "bg-success" || s.ColorSeg1 == "bg-success" || s.ColorSeg2 == "bg-success"),
-                EntregasDesfasadas = listaSemaforo.Count(s => s.ColorInicial == "bg-danger" || s.ColorSeg1 == "bg-danger" || s.ColorSeg2 == "bg-danger"),
-                EntregasPendientes = listaSemaforo.Count(s => s.ColorInicial == "bg-secondary" && s.ColorSeg1 == "bg-secondary" && s.ColorSeg2 == "bg-secondary"),
-                
+                EntregasATiempo = entregasATiempo,
+                EntregasDesfasadas = entregasDesfasadas,
+                EntregasPendientes = entregasPendientes,
+
                 SabanaRows = listaSabana
             };
 
@@ -160,10 +198,12 @@ namespace SIARAWEB.Controllers
         {
             var currentUser = await _userManager.GetUserAsync(User);
             var materia = await _context.Subjects
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!).ThenInclude(da => da.Docente)
-                .Include(s => s.Documents!).ThenInclude(d => d.DocumentTask)
-                .Include(s => s.AcademicTrackings!).ThenInclude(t => t.DocumentTask)
+                .Include(s => s.Documents!.Where(d => !periodoId.HasValue || (d.DocumentTask != null && d.DocumentTask.AcademicPeriodId == periodoId.Value))).ThenInclude(d => d.DocumentTask)
+                .Include(s => s.AcademicTrackings!.Where(t => !periodoId.HasValue || (t.DocumentTask != null && t.DocumentTask.AcademicPeriodId == periodoId.Value))).ThenInclude(t => t.DocumentTask)
                 .FirstOrDefaultAsync(s => s.Id == id);
 
             if (materia == null) return NotFound();
@@ -185,15 +225,16 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> ExportExcel(int? periodoId, int? departamentoId, string? search)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
-            var periodoActivo = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                                ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            var periodoActivo = await _academicPeriodService.GetActivePeriodAsync();
             int activePeriodId = periodoId ?? periodoActivo?.Id ?? 0;
-            var periodo = await _context.AcademicPeriods.FindAsync(activePeriodId);
+            var periodo = await _context.AcademicPeriods.AsNoTracking().FirstOrDefaultAsync(p => p.Id == activePeriodId);
             string periodName = periodo?.Name ?? "Periodo";
 
             var subjectQuery = _context.Subjects
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!.Where(da => da.AcademicPeriodId == activePeriodId)).ThenInclude(da => da.Docente)
                 .Where(s => s.DocenteAsignaturas!.Any(da => da.AcademicPeriodId == activePeriodId))
@@ -210,20 +251,22 @@ namespace SIARAWEB.Controllers
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var cleanSearch = search.Trim().ToLower();
+                var cleanSearch = search.Trim();
                 subjectQuery = subjectQuery.Where(s =>
-                    s.Name.ToLower().Contains(cleanSearch) ||
-                    s.Code.ToLower().Contains(cleanSearch) ||
-                    s.DocenteAsignaturas!.Any(da => da.Docente != null && da.Docente.FullName.ToLower().Contains(cleanSearch)));
+                    s.Name.Contains(cleanSearch) ||
+                    s.Code.Contains(cleanSearch) ||
+                    s.DocenteAsignaturas!.Any(da => da.Docente != null && da.Docente.FullName.Contains(cleanSearch)));
             }
 
             var asignaturas = await subjectQuery.OrderBy(s => s.Code).ToListAsync();
             var subjectIds = asignaturas.Select(s => s.Id).ToList();
 
             var allTrackings = await _context.AcademicTrackings
+                .AsNoTracking()
                 .Include(t => t.DocumentTask)
                 .Where(t => subjectIds.Contains(t.SubjectId) && t.DocumentTask != null && t.DocumentTask.AcademicPeriodId == activePeriodId)
                 .ToListAsync();
+            var trackingsBySubject = allTrackings.ToLookup(t => t.SubjectId);
 
             using var workbook = new XLWorkbook();
             var worksheet = workbook.Worksheets.Add("Sabana_Rendimiento");
@@ -256,7 +299,7 @@ namespace SIARAWEB.Controllers
             rowIdx++;
             foreach (var s in asignaturas)
             {
-                var tracks = allTrackings.Where(t => t.SubjectId == s.Id).ToList();
+                var tracks = trackingsBySubject[s.Id].ToList();
                 decimal avgAprob = tracks.Any() ? Math.Round(tracks.Average(t => t.ApprovalPercentage), 1) : 0m;
                 decimal avgReprob = tracks.Any() ? Math.Round(tracks.Average(t => t.FailurePercentage), 1) : 0m;
                 decimal avgDeserc = tracks.Any() ? Math.Round(tracks.Average(t => t.DropoutPercentage), 1) : 0m;
@@ -286,25 +329,26 @@ namespace SIARAWEB.Controllers
 
             worksheet.Columns().AdjustToContents();
 
-            using var stream = new MemoryStream();
+            var stream = new MemoryStream();
             workbook.SaveAs(stream);
-            var content = stream.ToArray();
+            stream.Position = 0;
             string fileName = $"Sabana_Rendimiento_{periodName.Replace(" ", "_")}.xlsx";
-            return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+            return File(stream, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
         }
 
         // Devuelve el PDF general, semáforo, sábana, por departamento o por docente
         public async Task<IActionResult> ExportPdf(int? periodoId, int? departamentoId, string? search, string? docenteId = null, string? tipo = "general")
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
-            var periodoActivo = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                                ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            var periodoActivo = await _academicPeriodService.GetActivePeriodAsync();
             int activePeriodId = periodoId ?? periodoActivo?.Id ?? 0;
-            var periodoSeleccionado = await _context.AcademicPeriods.FindAsync(activePeriodId) ?? periodoActivo;
+            var periodoSeleccionado = await _context.AcademicPeriods.AsNoTracking().FirstOrDefaultAsync(p => p.Id == activePeriodId) ?? periodoActivo;
 
             var subjectQuery = _context.Subjects
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!.Where(da => da.AcademicPeriodId == activePeriodId)).ThenInclude(da => da.Docente).ThenInclude(d => d!.Departamento)
                 .Include(s => s.Documents!.Where(d => d.DocumentTask != null && d.DocumentTask.AcademicPeriodId == activePeriodId)).ThenInclude(d => d.DocumentTask)
@@ -323,20 +367,17 @@ namespace SIARAWEB.Controllers
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                string cleanSearch = search.Trim().ToLower();
+                string cleanSearch = search.Trim();
                 subjectQuery = subjectQuery.Where(s =>
-                    s.Name.ToLower().Contains(cleanSearch) ||
-                    s.Code.ToLower().Contains(cleanSearch) ||
-                    (s.DocenteAsignaturas != null && s.DocenteAsignaturas.Any(da => da.Docente != null && da.Docente.FullName.ToLower().Contains(cleanSearch))));
+                    s.Name.Contains(cleanSearch) ||
+                    s.Code.Contains(cleanSearch) ||
+                    (s.DocenteAsignaturas != null && s.DocenteAsignaturas.Any(da => da.Docente != null && da.Docente.FullName.Contains(cleanSearch))));
             }
 
             var asignaturas = await subjectQuery.OrderBy(s => s.Code).ToListAsync();
-            var subjectIds = asignaturas.Select(s => s.Id).ToList();
-
-            var allTrackings = await _context.AcademicTrackings
-                .Include(t => t.DocumentTask)
-                .Where(t => subjectIds.Contains(t.SubjectId) && t.DocumentTask != null && t.DocumentTask.AcademicPeriodId == activePeriodId)
-                .ToListAsync();
+            var allTrackings = asignaturas
+                .SelectMany(s => s.AcademicTrackings ?? Enumerable.Empty<AcademicTracking>())
+                .ToList();
 
             byte[] pdfBytes;
             string fileName;
@@ -391,8 +432,7 @@ namespace SIARAWEB.Controllers
             if (currentUser == null) return Unauthorized();
 
             int? storedPeriodo = periodoId.HasValue ? periodoId : null;
-            var periodoActivo = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                                ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            var periodoActivo = await _academicPeriodService.GetActivePeriodAsync();
             int activePeriodId = storedPeriodo ?? periodoActivo?.Id ?? 0;
 
             var subjectQuery = _context.Subjects

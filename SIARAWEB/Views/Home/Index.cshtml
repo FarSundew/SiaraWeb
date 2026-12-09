@@ -11,7 +11,7 @@
     <!-- HERO SECTION -->
     <div class="row mb-4">
         <div class="col-12">
-            <div class="p-4 p-md-5 text-white shadow-sm" style="background: linear-gradient(135deg, #112d60 0%, #1a458f 100%); border-radius: 16px; position: relative; overflow: hidden;">
+            <div class="p-4 p-md-5 text-white shadow-sm" style="background: linear-gradient(135deg, #112d60 0%, #1a458f 100%); border-radius: 20px; position: relative; overflow: hidden;">
                 <div style="position: relative; z-index: 2;">
                     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
                         @if (isAdmin)
@@ -20,7 +20,7 @@
                         }
                         else if (isSubdirector)
                         {
-                            <span class="badge bg-warning text-dark fw-bold px-3 py-1 rounded-pill"><i class="bi bi-award-fill me-1"></i> Subdirección Académica / Jefe General</span>
+                            <span class="badge bg-warning text-dark fw-bold px-3 py-1 rounded-pill"><i class="bi bi-award-fill me-1"></i> Subdirector Académico</span>
                         }
                         else if (esJefeCarrera)
                         {
@@ -31,15 +31,15 @@
                             <span class="badge bg-warning text-dark fw-bold px-3 py-1 rounded-pill"><i class="bi bi-person-workspace me-1"></i> Personal Docente</span>
                         }
                     </div>
-                    <h2 class="fw-bold display-6 mb-2">¡Bienvenido, @ViewBag.UserFullName!</h2>
-                    <p class="lead mb-0 opacity-75">Sistema Integral de Análisis y Reportes Académicos (SIARA)</p>
+                    <h2 class="fw-bold display-6 mb-2" style="text-wrap: balance;">¡Bienvenido, @ViewBag.UserFullName!</h2>
+                    <p class="lead mb-0 opacity-75" style="text-wrap: pretty;">Sistema Integral de Análisis y Reportes Académicos (SIARA)</p>
                     <div class="mt-4">
-                        <span class="badge bg-white text-dark py-2 px-3 fw-bold shadow-sm" style="font-size: 0.9rem; border-radius: 20px;">
-                            <i class="bi bi-calendar3 me-2 text-primary"></i> Periodo Actual: @ViewBag.ActivePeriodName
+                        <span class="badge bg-white text-dark py-2 px-3 fw-bold shadow-sm d-inline-flex align-items-center" style="font-size: 0.9rem; border-radius: 10px;">
+                            <i class="bi bi-calendar3 me-2 text-primary" aria-hidden="true"></i> Periodo Actual: <span class="ms-1 fw-bold text-primary tabular-nums">@ViewBag.ActivePeriodName</span>
                         </span>
                     </div>
                 </div>
-                <i class="bi bi-grid-1x2-fill" style="position: absolute; right: -20px; bottom: -40px; font-size: 15rem; opacity: 0.05; transform: rotate(-15deg);"></i>
+                <i class="bi bi-grid-1x2-fill" aria-hidden="true" style="position: absolute; right: -20px; bottom: -40px; font-size: 15rem; opacity: 0.05; transform: rotate(-15deg); pointer-events: none;"></i>
             </div>
         </div>
     </div>
@@ -52,7 +52,7 @@
             </h5>
         </div>
 
-        @* 1. OPCIONES EXCLUSIVAS DE SUBDIRECTOR / JEFE GENERAL *@
+        @* 1. OPCIONES EXCLUSIVAS DE SUBDIRECTOR *@
         @if (isSubdirector)
         {
             <div class="col-md-4 mb-3">
@@ -190,22 +190,6 @@
                     </div>
                 </a>
             </div>
-
-            <div class="col-md-4 mb-3">
-                <a asp-controller="Notifications" asp-action="Index" class="text-decoration-none">
-                    <div class="card border-0 shadow-sm hover-card h-100 p-4" style="border-radius: 14px; border-top: 5px solid #6f42c1 !important; background-color: #fff;">
-                        <div class="d-flex align-items-center">
-                            <div class="rounded-circle bg-secondary bg-opacity-10 p-3 me-3">
-                                <i class="bi bi-bell-fill fs-2" style="color: #6f42c1;"></i>
-                            </div>
-                            <div>
-                                <h5 class="fw-bold text-dark mb-1">Mis Notificaciones</h5>
-                                <p class="text-muted small mb-0">Consulta avisos de fechas de corte y revisiones de tus entregas.</p>
-                            </div>
-                        </div>
-                    </div>
-                </a>
-            </div>
         }
 
         @* 4. OPCIONES DE ADMINISTRADOR TÉCNICO (TI) *@
@@ -281,11 +265,34 @@
     <div class="row">
         @if (isDocente)
         {
-            <div class="col-12">
-                <h5 class="fw-bold mb-3" style="color: #112d60; border-bottom: 2px solid #e9ecef; padding-bottom: 10px;">
+            <div class="col-12 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" style="border-bottom: 2px solid #e9ecef; padding-bottom: 10px;">
+                <h5 class="fw-bold m-0" style="color: #112d60;">
                     <i class="bi bi-person-workspace me-2"></i>Mi Carga Académica (@ViewBag.ActivePeriodName)
                 </h5>
+                @if (ViewBag.AllPeriods != null)
+                {
+                    <form method="get" asp-action="Index" class="d-flex align-items-center gap-2">
+                        <label class="small text-muted fw-bold text-nowrap"><i class="bi bi-calendar3 me-1"></i> Periodo:</label>
+                        <select name="periodoId" class="form-select form-select-sm fw-bold border-primary shadow-sm" onchange="this.form.submit()" style="max-width: 260px;">
+                            @foreach (var p in (IEnumerable<SIARAWEB.Models.AcademicPeriod>)ViewBag.AllPeriods)
+                            {
+                                <option value="@p.Id" selected="@(p.Id == ViewBag.SelectedPeriodId)">
+                                    @p.Name @(p.IsActive ? "★ (Vigente)" : "(Histórico)")
+                                </option>
+                            }
+                        </select>
+                    </form>
+                }
             </div>
+            @if (ViewBag.IsHistoricalPeriod == true)
+            {
+                <div class="col-12 mb-3">
+                    <div class="alert alert-warning border-0 shadow-sm py-2 px-3 fw-bold small rounded-3" role="alert">
+                        <i class="bi bi-clock-history me-1"></i>
+                        Estás consultando el periodo histórico <strong>@ViewBag.ActivePeriodName</strong>. Las evidencias que cargues en este ciclo se registrarán automáticamente con estatus <em>'Extemporáneo / Con Retraso'</em>.
+                    </div>
+                </div>
+            }
             <div class="col-md-4 mb-4">
                 <div class="card border-0 shadow-sm p-4 h-100" style="border-radius: 12px;">
                     <div class="d-flex align-items-center">
@@ -294,7 +301,7 @@
                         </div>
                         <div>
                             <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.75rem;">Grupos Asignados</h6>
-                            <h2 class="fw-bold m-0 text-dark">@ViewBag.MySubjectsCount</h2>
+                            <h2 class="fw-bold m-0 text-dark tabular-nums">@ViewBag.MySubjectsCount</h2>
                         </div>
                     </div>
                 </div>
@@ -307,7 +314,7 @@
                         </div>
                         <div>
                             <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.75rem;">Documentos Subidos</h6>
-                            <h2 class="fw-bold m-0 text-dark">@ViewBag.MyDocsCount</h2>
+                            <h2 class="fw-bold m-0 text-dark tabular-nums">@ViewBag.MyDocsCount</h2>
                         </div>
                     </div>
                 </div>
@@ -320,7 +327,7 @@
                         </div>
                         <div>
                             <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.75rem;">Acreditación Promedio</h6>
-                            <h2 class="fw-bold m-0 text-success">@ViewBag.MyAvgApproval%</h2>
+                            <h2 class="fw-bold m-0 text-success tabular-nums">@ViewBag.MyAvgApproval%</h2>
                         </div>
                     </div>
                 </div>
@@ -345,7 +352,7 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-people-fill fs-2 mb-2" style="color: #112d60;"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Docentes</h6>
-                        <h3 class="fw-bold m-0 text-dark">@ViewBag.TotalDocentes</h3>
+                        <h3 class="fw-bold m-0 text-dark tabular-nums">@ViewBag.TotalDocentes</h3>
                     </div>
                 </div>
             </div>
@@ -355,7 +362,7 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-journal-text fs-2 mb-2 text-info"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Materias</h6>
-                        <h3 class="fw-bold m-0 text-dark">@ViewBag.TotalAsignaturas</h3>
+                        <h3 class="fw-bold m-0 text-dark tabular-nums">@ViewBag.TotalAsignaturas</h3>
                     </div>
                 </div>
             </div>
@@ -365,7 +372,7 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-building-fill fs-2 mb-2 text-primary"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Carreras</h6>
-                        <h3 class="fw-bold m-0 text-dark">@ViewBag.TotalDepartamentos</h3>
+                        <h3 class="fw-bold m-0 text-dark tabular-nums">@ViewBag.TotalDepartamentos</h3>
                     </div>
                 </div>
             </div>
@@ -375,7 +382,7 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-pie-chart-fill fs-2 mb-2 text-success"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Acreditación</h6>
-                        <h3 class="fw-bold m-0 text-success">@ViewBag.GlobalApproval%</h3>
+                        <h3 class="fw-bold m-0 text-success tabular-nums">@ViewBag.GlobalApproval%</h3>
                     </div>
                 </div>
             </div>
@@ -385,7 +392,7 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-exclamation-triangle-fill fs-2 mb-2 text-danger"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Reprobación</h6>
-                        <h3 class="fw-bold m-0 text-danger">@ViewBag.GlobalFailure%</h3>
+                        <h3 class="fw-bold m-0 text-danger tabular-nums">@ViewBag.GlobalFailure%</h3>
                     </div>
                 </div>
             </div>
@@ -395,20 +402,10 @@
                     <div class="d-flex flex-column align-items-center text-center">
                         <i class="bi bi-person-x-fill fs-2 mb-2 text-warning"></i>
                         <h6 class="text-muted mb-1 text-uppercase fw-bold" style="font-size: 0.65rem;">Deserción</h6>
-                        <h3 class="fw-bold m-0 text-warning">@ViewBag.GlobalDropout%</h3>
+                        <h3 class="fw-bold m-0 text-warning tabular-nums">@ViewBag.GlobalDropout%</h3>
                     </div>
                 </div>
             </div>
         }
     </div>
 </div>
-
-<style>
-    .hover-card {
-        transition: all 0.3s ease;
-    }
-    .hover-card:hover {
-        transform: translateY(-5px);
-        box-shadow: 0 .5rem 1rem rgba(0,0,0,.15)!important;
-    }
-</style>

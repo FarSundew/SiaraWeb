@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using SIARAWEB.Data;
 using SIARAWEB.Models;
+using SIARAWEB.Services;
 
 namespace SIARAWEB.Controllers
 {
@@ -13,27 +14,33 @@ namespace SIARAWEB.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
+        private readonly IAcademicPeriodService _academicPeriodService;
 
-        public SubjectsController(ApplicationDbContext context, UserManager<ApplicationUser> userManager)
+        public SubjectsController(
+            ApplicationDbContext context, 
+            UserManager<ApplicationUser> userManager,
+            IAcademicPeriodService academicPeriodService)
         {
             _context = context;
             _userManager = userManager;
+            _academicPeriodService = academicPeriodService;
         }
 
         // GET: Subjects
         public async Task<IActionResult> Index(int? periodoId, string? sortOrder)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
-            // 1. Determinar el periodo activo o el más reciente
-            var periodoActivo = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                                ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            // 1. Determinar el periodo activo (Sincronizado automáticamente por fecha)
+            var periodoActivo = await _academicPeriodService.GetActivePeriodAsync();
 
             int activePeriodId = periodoId ?? periodoActivo?.Id ?? 0;
 
             // 2. Consulta del catálogo maestro de asignaturas
             var query = _context.Subjects
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(s => s.Departamento)
                 .Include(s => s.DocenteAsignaturas!)
                     .ThenInclude(da => da.Docente)
@@ -74,7 +81,7 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Create()
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             // Cargar todos los periodos (o al menos los activos si existen)
             var periodos = await _context.AcademicPeriods.OrderByDescending(p => p.Id).ToListAsync();
@@ -109,7 +116,7 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Create(Subject subject)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             // 🔒 Forzar el departamento del usuario si es Jefe de Carrera
             if (User.IsInRole("JefeCarrera") && !User.IsInRole("JefeGeneral") && !User.IsInRole("Administrador"))
@@ -157,7 +164,7 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> AssignTeacher(int subjectId, int? academicPeriodId, string? semestre, int? anio, string docenteId, string group, string turno)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             var subject = await _context.Subjects.FindAsync(subjectId);
             if (subject == null) return NotFound();
@@ -175,38 +182,70 @@ namespace SIARAWEB.Controllers
             }
 
             AcademicPeriod? period = null;
-            if (!string.IsNullOrWhiteSpace(semestre) && anio.HasValue)
+
+            // 1. Prioridad absoluta al ID del Periodo existente
+            if (academicPeriodId.HasValue && academicPeriodId.Value > 0)
             {
-                string targetPeriodName = $"{semestre.Trim()} {anio.Value}".Trim();
+                period = await _context.AcademicPeriods.FindAsync(academicPeriodId.Value);
+            }
+
+            // 2. Si no viene ID pero vienen semestre y año, estandarizar a la nomenclatura oficial TecNM
+            if (period == null && !string.IsNullOrWhiteSpace(semestre) && anio.HasValue)
+            {
+                string semClean = semestre.Trim();
+                bool esEneroJunio = semClean.Contains("Enero", StringComparison.OrdinalIgnoreCase)
+                                 || semClean.Contains("Primer", StringComparison.OrdinalIgnoreCase);
+
+                // Estandarización oficial: Solo "Enero - Junio" o "Agosto - Diciembre" (eliminando "Julio - Diciembre")
+                string canonicalSemestre = esEneroJunio ? "Enero - Junio" : "Agosto - Diciembre";
+                string targetPeriodName = $"{canonicalSemestre} {anio.Value}".Trim();
+
                 period = await _context.AcademicPeriods
                     .FirstOrDefaultAsync(p => p.Name.ToLower() == targetPeriodName.ToLower());
 
+                // Reutilizar y normalizar si existía con variante "Julio - Diciembre"
+                if (period == null && !esEneroJunio)
+                {
+                    string legacyName = $"Julio - Diciembre {anio.Value}";
+                    period = await _context.AcademicPeriods
+                        .FirstOrDefaultAsync(p => p.Name.ToLower() == legacyName.ToLower());
+                    if (period != null)
+                    {
+                        period.Name = targetPeriodName;
+                        period.StartDate = new DateTime(anio.Value, 8, 1);
+                        await _context.SaveChangesAsync();
+                    }
+                }
+
                 if (period == null)
                 {
-                    bool esEneroJunio = targetPeriodName.Contains("Enero", StringComparison.OrdinalIgnoreCase)
-                                     || targetPeriodName.Contains("Primer", StringComparison.OrdinalIgnoreCase);
                     int y = anio.Value;
+                    DateTime startDate = esEneroJunio ? new DateTime(y, 1, 1) : new DateTime(y, 8, 1);
+                    DateTime endDate = esEneroJunio ? new DateTime(y, 6, 30) : new DateTime(y, 12, 31);
+                    bool esVigenteHoy = DateTime.Now >= startDate && DateTime.Now <= endDate;
+
+                    if (esVigenteHoy)
+                    {
+                        var activosPrevios = await _context.AcademicPeriods.Where(p => p.IsActive).ToListAsync();
+                        foreach (var p in activosPrevios)
+                        {
+                            p.IsActive = false;
+                        }
+                    }
+
                     period = new AcademicPeriod
                     {
                         Name = targetPeriodName,
-                        StartDate = esEneroJunio ? new DateTime(y, 1, 1) : new DateTime(y, 7, 1),
-                        EndDate = esEneroJunio ? new DateTime(y, 6, 30) : new DateTime(y, 12, 31),
-                        IsActive = true
+                        StartDate = startDate,
+                        EndDate = endDate,
+                        IsActive = esVigenteHoy
                     };
                     _context.AcademicPeriods.Add(period);
                     await _context.SaveChangesAsync();
                 }
             }
-            else if (academicPeriodId.HasValue && academicPeriodId.Value > 0)
-            {
-                period = await _context.AcademicPeriods.FindAsync(academicPeriodId.Value);
-            }
 
-            if (period == null)
-            {
-                period = await _context.AcademicPeriods.FirstOrDefaultAsync(p => p.IsActive)
-                         ?? await _context.AcademicPeriods.OrderByDescending(p => p.Id).FirstOrDefaultAsync();
-            }
+            period ??= await _academicPeriodService.GetActivePeriodAsync();
 
             if (period == null)
             {
@@ -269,7 +308,7 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> UnassignTeacher(string docenteId, int subjectId)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             var asignacion = await _context.DocenteAsignaturas
                 .Include(da => da.Subject)
@@ -294,7 +333,7 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> Edit(int id)
         {
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             var subject = await _context.Subjects.FindAsync(id);
             if (subject == null) return NotFound();
@@ -328,7 +367,7 @@ namespace SIARAWEB.Controllers
             if (id != subject.Id) return NotFound();
 
             var currentUser = await _userManager.GetUserAsync(User);
-            if (currentUser == null) return RedirectToAction("Login", "Account");
+            if (currentUser == null) return Challenge();
 
             var materiaExistente = await _context.Subjects.FindAsync(id);
             if (materiaExistente == null) return NotFound();
@@ -407,19 +446,22 @@ namespace SIARAWEB.Controllers
         }
 
 
-        // Método auxiliar para obtener lista unificada de docentes
+        // Método auxiliar para obtener lista unificada de docentes en una sola consulta SQL
         private async Task<List<ApplicationUser>> ObtenerDocentesDisponibles()
         {
-            var docentesPuros = await _userManager.GetUsersInRoleAsync("Docente");
-            var jefesCarrera = await _userManager.GetUsersInRoleAsync("JefeCarrera");
-            var jefesGenerales = await _userManager.GetUsersInRoleAsync("JefeGeneral");
+            var roleIds = _context.Roles
+                .Where(r => r.Name == "Docente" || r.Name == "JefeCarrera" || r.Name == "JefeGeneral")
+                .Select(r => r.Id);
 
-            return docentesPuros
-                .Union(jefesCarrera)
-                .Union(jefesGenerales)
-                .DistinctBy(u => u.Id)
+            var userIds = _context.UserRoles
+                .Where(ur => roleIds.Contains(ur.RoleId))
+                .Select(ur => ur.UserId);
+
+            return await _context.Users
+                .AsNoTracking()
+                .Where(u => userIds.Contains(u.Id))
                 .OrderBy(u => u.FullName)
-                .ToList();
+                .ToListAsync();
         }
 
     }

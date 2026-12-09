@@ -13,6 +13,47 @@
         <p class="text-muted fw-bold">Consulta tus entregas por cada asignatura y departamento asignado en el ciclo escolar.</p>
     </div>
 
+    @{
+        var allPeriods = ViewBag.AllPeriods as List<SIARAWEB.Models.AcademicPeriod> ?? new List<SIARAWEB.Models.AcademicPeriod>();
+        int selectedPeriodId = ViewBag.SelectedPeriodId != null ? (int)ViewBag.SelectedPeriodId : 0;
+        string selectedPeriodName = ViewBag.SelectedPeriodName as string ?? "Periodo Actual";
+        bool isHistorical = ViewBag.IsHistorical != null && (bool)ViewBag.IsHistorical;
+    }
+
+    <!-- SELECTOR DE PERIODO HISTÓRICO Y VIGENTE -->
+    <div class="card shadow-sm border-0 mb-4 p-3 rounded-4" style="background-color: #f8fafc; border-left: 5px solid #112d60 !important;">
+        <form method="get" asp-action="DocenteTasks" class="row g-3 align-items-center">
+            <div class="col-md-5 col-lg-4">
+                <label class="form-label fw-bold text-dark small mb-1">
+                    <i class="bi bi-calendar3 me-1"></i> Periodo Escolar Seleccionado:
+                </label>
+                <select name="periodoId" class="form-select form-select-sm fw-bold border-primary shadow-sm" onchange="this.form.submit()">
+                    @foreach (var p in allPeriods)
+                    {
+                        <option value="@p.Id" selected="@(p.Id == selectedPeriodId)">
+                            @p.Name @(p.IsActive ? "★ (Ciclo Vigente)" : "(Histórico)")
+                        </option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-7 col-lg-8">
+                @if (isHistorical)
+                {
+                    <div class="alert alert-warning mb-0 py-2 px-3 fw-bold small border-0 rounded-3 shadow-sm" role="alert">
+                        <i class="bi bi-clock-history me-1"></i>
+                        Estás consultando el periodo histórico <strong>@selectedPeriodName</strong>. Las entregas pendientes que realices en este ciclo se registrarán automáticamente con estatus <em>'Extemporáneo / Con Retraso'</em>.
+                    </div>
+                }
+                else
+                {
+                    <div class="text-muted small">
+                        <i class="bi bi-info-circle me-1 text-primary"></i> Mostrando requerimientos y cargas correspondientes al ciclo académico <strong>@selectedPeriodName</strong>.
+                    </div>
+                }
+            </div>
+        </form>
+    </div>
+
     @if (TempData["Success"] != null)
     {
         <div class="alert alert-success fw-bold text-center shadow-sm">
@@ -22,9 +63,14 @@
 
     @if (!Model.Any())
     {
-        <div class="card shadow-sm border-0 py-5 text-center text-muted">
-            <i class="bi bi-calendar-x display-4 d-block mb-3 opacity-50"></i>
-            <h5>No hay tareas o requerimientos activos actualmente.</h5>
+        <div class="card shadow-sm border-0 py-5 text-center p-4" style="border-radius: 16px; background-color: #ffffff;">
+            <div class="rounded-circle bg-light d-inline-flex align-items-center justify-content-center mx-auto mb-3" style="width: 80px; height: 80px;">
+                <i class="bi bi-calendar-check text-muted fs-1" aria-hidden="true"></i>
+            </div>
+            <h5 class="fw-bold text-dark mb-2">¡Todo al día! No tienes tareas o requerimientos activos actualmente.</h5>
+            <p class="text-muted mx-auto mb-0" style="max-width: 480px; text-wrap: pretty;">
+                Tu Jefatura de Carrera publicará aquí las nuevas convocatorias de instrumentación y seguimiento conforme al calendario escolar.
+            </p>
         </div>
     }
     else
@@ -52,7 +98,9 @@
                             <span class="badge text-white fw-bold" style="background-color: #112d60;">
                                 <i class="bi bi-building me-1"></i> @deptoNombre
                             </span>
-                            <span class="badge bg-primary">@task.PhaseType</span>
+                            <span class="badge @(task.PhaseType == "Extra" ? "bg-secondary text-white" : "bg-primary")">
+                                @(task.PhaseType == "Extra" ? "Revisión Colegiada / Extra" : task.PhaseType)
+                            </span>
                             <span class="badge @(vencida ? "bg-danger" : "bg-success")">
                                 @(vencida ? "Vencida" : "Abierta")
                             </span>
@@ -90,7 +138,7 @@
                                 var subject = da.Subject!;
                                 var docsSubidos = subject.Documents?.Count(d => d.DocumentTaskId == task.Id) ?? 0;
                                 var tracksSubidos = subject.AcademicTrackings?.Count(t => t.DocumentTaskId == task.Id) ?? 0;
-                                bool isCompleted = (task.PhaseType == "Inicial") ? (docsSubidos > 0) : (docsSubidos > 0 && tracksSubidos > 0);
+                                bool isCompleted = (task.PhaseType == "Inicial" || task.PhaseType == "Extra") ? (docsSubidos > 0) : (docsSubidos > 0 && tracksSubidos > 0);
 
                                 // Validación de Entrega Secuencial en Vista
                                 bool bloqueado = false;
@@ -169,22 +217,22 @@
                                             <div class="d-flex gap-2 mt-2 pt-2 border-top">
                                                 @if (bloqueado)
                                                 {
-                                                    <div class="alert alert-danger py-1 px-2 m-0 w-100 text-center fw-bold" style="font-size: 11px;" title="@motivoBloqueo">
-                                                        <i class="bi bi-lock-fill me-1"></i> Fase Bloqueada: Entrega previa requerida
+                                                    <div class="alert alert-danger py-2 px-2 m-0 w-100 text-center fw-bold d-flex align-items-center justify-content-center" role="alert" style="font-size: 11px;" title="@motivoBloqueo">
+                                                        <i class="bi bi-lock-fill me-1" aria-hidden="true"></i> Fase Bloqueada: Entrega previa requerida
                                                     </div>
                                                 }
                                                 else
                                                 {
                                                     <!-- Botón para subir Documentos PDF -->
-                                                    <a href="/Documents/Upload/@subject.Id?taskId=@task.Id" class="btn btn-sm btn-outline-primary fw-bold w-100">
-                                                        <i class="bi bi-upload me-1"></i> Evidencias
+                                                    <a href="/Documents/Upload/@subject.Id?taskId=@task.Id" class="btn btn-outline-primary fw-bold w-100 min-touch-target" aria-label="Subir evidencias PDF para @subject.Name">
+                                                        <i class="bi bi-upload me-1" aria-hidden="true"></i> Evidencias
                                                     </a>
 
                                                     <!-- Botón para Capturar Calificaciones (solo si no es fase inicial) -->
                                                     @if (task.PhaseType != "Inicial")
                                                     {
-                                                        <a href="/AcademicTrackings/Capture/@subject.Id?taskId=@task.Id" class="btn btn-sm btn-outline-success fw-bold w-100">
-                                                            <i class="bi bi-pencil-square me-1"></i> Calificar
+                                                        <a href="/AcademicTrackings/Capture/@subject.Id?taskId=@task.Id" class="btn btn-outline-success fw-bold w-100 min-touch-target" aria-label="Capturar calificaciones de @subject.Name">
+                                                            <i class="bi bi-pencil-square me-1" aria-hidden="true"></i> Calificar
                                                         </a>
                                                     }
                                                 }

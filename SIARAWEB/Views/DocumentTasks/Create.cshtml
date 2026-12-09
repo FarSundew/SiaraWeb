@@ -18,6 +18,19 @@
                     <input type="text" name="title" class="form-control form-control-lg" placeholder="Ej. 1er Seguimiento - Instrumentación y Reportes" required />
                 </div>
 
+                @if (User.IsInRole("Administrador") && ViewBag.Departamentos != null)
+                {
+                    <div class="mb-3">
+                        <label class="form-label fw-bold text-muted small">DEPARTAMENTO / CARRERA</label>
+                        <select name="departamentoId" class="form-select" required>
+                            @foreach (var depto in (IEnumerable<SIARAWEB.Models.Departamento>)ViewBag.Departamentos)
+                            {
+                                <option value="@depto.Id">@depto.Name (@depto.Code)</option>
+                            }
+                        </select>
+                    </div>
+                }
+
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label class="form-label fw-bold text-muted small">SEMESTRE / PERIODO</label>
@@ -31,9 +44,13 @@
                     <div class="col-md-6">
                         <label class="form-label fw-bold text-muted small">AÑO</label>
                         <select name="anio" id="selectAnio" class="form-select" required>
-                            <option value="2026" selected>2026</option>
-                            <option value="2027">2027</option>
-                            <option value="2028">2028</option>
+                            @{
+                                int anioActual = DateTime.Now.Year;
+                                for (int y = anioActual; y <= anioActual + 2; y++)
+                                {
+                                    <option value="@y" selected="@(y == anioActual)">@y</option>
+                                }
+                            }
                         </select>
                     </div>
                 </div>
@@ -51,7 +68,11 @@
                             <option value="Seguimiento1">1er Seguimiento</option>
                             <option value="Seguimiento2">2do Seguimiento</option>
                             <option value="Final">Reporte Final</option>
+                            <option value="Extra">Entrega Extra / Revisión Colegiada (Sin bloqueo secuencial)</option>
                         </select>
+                        <small class="text-muted d-block mt-1">
+                            <i class="bi bi-info-circle me-1"></i> Para dictámenes colegiados, minutas o borradores de instrumentación sin alterar las 4 fases obligatorias.
+                        </small>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold text-muted small">FECHA Y HORA LÍMITE (PRÓRROGA / DUE DATE)</label>

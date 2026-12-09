@@ -1,0 +1,31 @@
+{
+  "name": "siaraweb-e2e-tests",
+  "version": "1.0.0",
+  "description": "Suite de Pruebas End-to-End (E2E) con Playwright para SIARAWEB",
+  "main": "index.js",
+  "scripts": {
+    "test": "playwright test --project=chrome",
+    "test:all": "playwright test",
+    "test:chrome": "playwright test --project=chrome",
+    "test:chromium": "playwright test --project=chromium",
+    "test:headed": "playwright test --project=chrome --headed",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
+    "test:mock": "playwright test --project=chrome",
+    "report": "playwright show-report"
+  },
+  "keywords": [
+    "e2e",
+    "playwright",
+    "testing",
+    "siaraweb",
+    "tecnm"
+  ],
+  "author": "SIARAWEB QA Team",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.50.1",
+    "@types/node": "^22.13.1",
+    "typescript": "^5.7.3"
+  }
+}

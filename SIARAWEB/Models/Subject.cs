@@ -21,12 +21,6 @@ namespace SIARAWEB.Models
         public int DepartamentoId { get; set; }
         public Departamento? Departamento { get; set; }
 
-        [NotMapped]
-        public int? AcademicPeriodId { get; set; }
-        
-        [NotMapped]
-        public AcademicPeriod? AcademicPeriod { get; set; }
-
         public ICollection<DocenteAsignatura>? DocenteAsignaturas { get; set; }
 
         public ICollection<AcademicTracking>? AcademicTrackings { get; set; }

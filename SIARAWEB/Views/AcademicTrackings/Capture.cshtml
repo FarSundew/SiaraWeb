@@ -63,34 +63,34 @@
 
                         <div class="row g-2 mb-3">
                             <div class="col-6">
-                                <label class="fw-bold small text-dark">TOTAL ALUMNOS</label>
-                                <input asp-for="TotalStudents" id="txtTotal" type="number" min="1" class="form-control text-center fw-bold" required />
+                                <label for="txtTotal" class="fw-bold small text-dark">TOTAL ALUMNOS</label>
+                                <input asp-for="TotalStudents" id="txtTotal" type="number" min="1" class="form-control text-center fw-bold tabular-nums" required />
                             </div>
                             <div class="col-6">
-                                <label class="fw-bold small text-success">APROBADOS</label>
-                                <input asp-for="ApprovedStudents" id="txtApproved" type="number" min="0" class="form-control text-center text-success fw-bold" required />
+                                <label for="txtApproved" class="fw-bold small text-success">APROBADOS</label>
+                                <input asp-for="ApprovedStudents" id="txtApproved" type="number" min="0" class="form-control text-center text-success fw-bold tabular-nums" required />
                             </div>
                             <div class="col-6">
-                                <label class="fw-bold small text-danger">REPROBADOS</label>
-                                <input asp-for="FailedStudents" id="txtFailed" type="number" min="0" class="form-control text-center text-danger fw-bold" required />
+                                <label for="txtFailed" class="fw-bold small text-danger">REPROBADOS</label>
+                                <input asp-for="FailedStudents" id="txtFailed" type="number" min="0" class="form-control text-center text-danger fw-bold tabular-nums" required />
                             </div>
                             <div class="col-6">
-                                <label class="fw-bold small text-muted">DESERTORES</label>
-                                <input asp-for="DroppedStudents" id="txtDropped" type="number" min="0" class="form-control text-center fw-bold" required />
+                                <label for="txtDropped" class="fw-bold small text-muted">DESERTORES</label>
+                                <input asp-for="DroppedStudents" id="txtDropped" type="number" min="0" class="form-control text-center fw-bold tabular-nums" required />
                             </div>
                         </div>
 
                         <!-- ALERTA Y CAMPO DINÁMICO DE ACCIÓN CORRECTIVA (>= 40% REPROBACIÓN) -->
-                        <div id="seccionAccionCorrectiva" class="mb-3 d-none">
+                        <div id="seccionAccionCorrectiva" class="mb-3 d-none animate-fade-in" role="status" aria-live="polite">
                             <div class="alert alert-warning py-2 px-3 border-start border-4 border-warning mb-2" role="alert">
-                                <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                                <strong id="lblPorcentajeReprobacion">Reprobación: 0%</strong>
+                                <i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>
+                                <strong id="lblPorcentajeReprobacion" class="tabular-nums">Reprobación: 0%</strong>
                                 <div style="font-size: 12px;" class="mt-1">
                                     Por norma institucional, al alcanzar o superar el 40% de reprobación es obligatorio registrar la acción correctiva.
                                 </div>
                             </div>
 
-                            <label class="fw-bold text-danger small">ACCIÓN CORRECTIVA A IMPLEMENTAR</label>
+                            <label for="txtObservations" class="fw-bold text-danger small">ACCIÓN CORRECTIVA A IMPLEMENTAR</label>
                             <textarea asp-for="Observations" id="txtObservations" class="form-control" rows="3"
                                       placeholder="Describa la estrategia (ej. asesorías extraordinarias, talleres de reforzamiento, etc.)..."></textarea>
                             <span asp-validation-for="Observations" class="text-danger small"></span>
@@ -117,14 +117,14 @@
                         <table class="table table-hover align-middle text-center mb-0" style="font-size: 13px;">
                             <thead style="background-color: #f2f3f5; color: #112d60; font-weight: 900; text-transform: uppercase;">
                                 <tr>
-                                    <th class="ps-3" style="width: 14%;">FASE</th>
-                                    <th style="width: 10%;">TEMA</th>
-                                    <th style="width: 13%;" class="text-success">ACREDITACIÓN</th>
-                                    <th style="width: 13%;" class="text-danger">REPROBACIÓN</th>
-                                    <th style="width: 10%;" class="text-muted">DESERCIÓN</th>
-                                    <th style="width: 18%;">ACCIÓN CORRECTIVA</th>
-                                    <th style="width: 12%;">JEFATURA</th>
-                                    <th style="width: 10%;">ACCIONES</th>
+                                    <th scope="col" class="ps-3" style="width: 14%;">FASE</th>
+                                    <th scope="col" style="width: 10%;">TEMA</th>
+                                    <th scope="col" style="width: 13%;" class="text-success">ACREDITACIÓN</th>
+                                    <th scope="col" style="width: 13%;" class="text-danger">REPROBACIÓN</th>
+                                    <th scope="col" style="width: 10%;" class="text-muted">DESERCIÓN</th>
+                                    <th scope="col" style="width: 18%;">ACCIÓN CORRECTIVA</th>
+                                    <th scope="col" style="width: 12%;">JEFATURA</th>
+                                    <th scope="col" style="width: 10%;">ACCIONES</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -132,7 +132,7 @@
                                 {
                                     <tr>
                                         <td colspan="8" class="py-5 text-muted fw-bold">
-                                            <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50"></i>
+                                            <i class="bi bi-inbox fs-2 d-block mb-2 opacity-50" aria-hidden="true"></i>
                                             Aún no hay temas registrados para esta asignatura.
                                         </td>
                                     </tr>
@@ -148,9 +148,9 @@
                                             <td>
                                                 <span class="badge bg-secondary">Tema @track.UnitNumber</span>
                                             </td>
-                                            <td class="text-success">@track.ApprovalPercentage.ToString("F1")%</td>
-                                            <td class="text-danger">@track.FailurePercentage.ToString("F1")%</td>
-                                            <td class="text-muted">@track.DropoutPercentage.ToString("F1")%</td>
+                                            <td class="text-success tabular-nums">@track.ApprovalPercentage.ToString("F1")%</td>
+                                            <td class="text-danger tabular-nums">@track.FailurePercentage.ToString("F1")%</td>
+                                            <td class="text-muted tabular-nums">@track.DropoutPercentage.ToString("F1")%</td>
 
                                             <!-- Acción Correctiva con Modal Desplegable -->
                                             <td>

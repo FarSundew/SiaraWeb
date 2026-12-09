@@ -67,9 +67,16 @@ namespace SIARAWEB.Controllers
             var departamento = await _context.Departamentos.FindAsync(id);
             if (departamento != null)
             {
-                _context.Departamentos.Remove(departamento);
-                await _context.SaveChangesAsync();
-                TempData["Success"] = "Departamento eliminado correctamente.";
+                try
+                {
+                    _context.Departamentos.Remove(departamento);
+                    await _context.SaveChangesAsync();
+                    TempData["Success"] = "Departamento eliminado correctamente.";
+                }
+                catch (DbUpdateException)
+                {
+                    TempData["Error"] = "No se puede eliminar el departamento porque tiene usuarios, asignaturas o tareas asociadas.";
+                }
             }
             return RedirectToAction(nameof(Index));
         }

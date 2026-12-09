@@ -72,29 +72,8 @@ namespace SIARAWEB.Controllers
 
                 if (result.Succeeded)
                 {
-                    // 2. Asignarle el rol seleccionado
-                    if (!string.IsNullOrEmpty(role))
-                    {
-                        await _userManager.AddToRoleAsync(user, role);
-
-                        // Si se registra como Jefe de Carrera, también darle rol base Docente y vincularlo como titular del departamento
-                        if (role == "JefeCarrera")
-                        {
-                            if (!await _userManager.IsInRoleAsync(user, "Docente"))
-                            {
-                                await _userManager.AddToRoleAsync(user, "Docente");
-                            }
-                            if (user.DepartamentoId.HasValue)
-                            {
-                                var depto = await _context.Departamentos.FindAsync(user.DepartamentoId.Value);
-                                if (depto != null && string.IsNullOrEmpty(depto.HeadOfDepartmentId))
-                                {
-                                    depto.HeadOfDepartmentId = user.Id;
-                                    await _context.SaveChangesAsync();
-                                }
-                            }
-                        }
-                    }
+                    // 2. Asignarle el rol seleccionado y sincronizar titularidad si aplica
+                    await AssignRoleAndSyncJefeDepartmentAsync(user, role);
 
                     TempData["Success"] = $"Usuario {user.FullName} registrado con éxito.";
                     return RedirectToAction(nameof(Index));
@@ -156,31 +135,13 @@ namespace SIARAWEB.Controllers
 
                 if (updateResult.Succeeded)
                 {
-                    // 2. Actualizar Rol si cambió
+                    // 2. Actualizar Rol si cambió y sincronizar titularidad
                     var currentRoles = await _userManager.GetRolesAsync(user);
                     await _userManager.RemoveFromRolesAsync(user, currentRoles);
+                    await AssignRoleAndSyncJefeDepartmentAsync(user, role, overwriteTitular: true);
 
-                    if (!string.IsNullOrEmpty(role))
-                    {
-                        await _userManager.AddToRoleAsync(user, role);
-
-                        if (role == "JefeCarrera")
-                        {
-                            if (!await _userManager.IsInRoleAsync(user, "Docente"))
-                            {
-                                await _userManager.AddToRoleAsync(user, "Docente");
-                            }
-                            if (user.DepartamentoId.HasValue)
-                            {
-                                var depto = await _context.Departamentos.FindAsync(user.DepartamentoId.Value);
-                                if (depto != null)
-                                {
-                                    depto.HeadOfDepartmentId = user.Id;
-                                    await _context.SaveChangesAsync();
-                                }
-                            }
-                        }
-                    }
+                    // Forzar invalidación y refresco inmediato del token/cookie de seguridad si cambiaron roles o estado
+                    await _userManager.UpdateSecurityStampAsync(user);
 
                     TempData["Success"] = $"Los datos de {user.FullName} han sido actualizados.";
                     return RedirectToAction(nameof(Index));
@@ -204,13 +165,21 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> LockAccount(string id)
         {
             var user = await _userManager.FindByIdAsync(id);
-            if (user != null)
+            if (user == null) return NotFound();
+
+            user.IsActive = false;
+            user.LockoutEnd = DateTimeOffset.MaxValue;
+            var result = await _userManager.UpdateAsync(user);
+            if (result.Succeeded)
             {
-                user.IsActive = false;
-                user.LockoutEnd = DateTimeOffset.MaxValue;
-                await _userManager.UpdateAsync(user);
+                await _userManager.UpdateSecurityStampAsync(user);
                 TempData["Success"] = $"La cuenta de {user.FullName} ha sido bloqueada.";
             }
+            else
+            {
+                TempData["Error"] = $"No se pudo bloquear la cuenta: {string.Join(", ", result.Errors.Select(e => e.Description))}";
+            }
+
             return RedirectToAction(nameof(Index));
         }
 
@@ -220,16 +189,48 @@ namespace SIARAWEB.Controllers
         public async Task<IActionResult> UnlockAccount(string id)
         {
             var user = await _userManager.FindByIdAsync(id);
-            if (user != null)
-            {
-                user.IsActive = true;
-                user.LockoutEnd = null;
-                await _userManager.ResetAccessFailedCountAsync(user);
+            if (user == null) return NotFound();
 
-                await _userManager.UpdateAsync(user);
+            user.IsActive = true;
+            user.LockoutEnd = null;
+            await _userManager.ResetAccessFailedCountAsync(user);
+
+            var result = await _userManager.UpdateAsync(user);
+            if (result.Succeeded)
+            {
                 TempData["Success"] = $"La cuenta de {user.FullName} ha sido desbloqueada exitosamente.";
             }
+            else
+            {
+                TempData["Error"] = $"No se pudo desbloquear la cuenta: {string.Join(", ", result.Errors.Select(e => e.Description))}";
+            }
+
             return RedirectToAction(nameof(Index));
+        }
+
+        private async Task AssignRoleAndSyncJefeDepartmentAsync(ApplicationUser user, string role, bool overwriteTitular = false)
+        {
+            if (string.IsNullOrEmpty(role)) return;
+
+            await _userManager.AddToRoleAsync(user, role);
+
+            if (role == "JefeCarrera")
+            {
+                if (!await _userManager.IsInRoleAsync(user, "Docente"))
+                {
+                    await _userManager.AddToRoleAsync(user, "Docente");
+                }
+
+                if (user.DepartamentoId is int deptoId)
+                {
+                    var depto = await _context.Departamentos.FindAsync(deptoId);
+                    if (depto != null && (overwriteTitular || string.IsNullOrEmpty(depto.HeadOfDepartmentId)))
+                    {
+                        depto.HeadOfDepartmentId = user.Id;
+                        await _context.SaveChangesAsync();
+                    }
+                }
+            }
         }
     }
 }

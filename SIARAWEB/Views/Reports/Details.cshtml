@@ -14,7 +14,7 @@
     var tracksList = Model.AcademicTrackings?.OrderBy(t => t.DocumentTaskId).ThenBy(t => t.UnitNumber).ToList() ?? new List<SIARAWEB.Models.AcademicTracking>();
 
     var firstPdfDoc = docsList.FirstOrDefault(d => !string.IsNullOrEmpty(d.FilePath) && d.FilePath != "N/A");
-    string firstPdfUrl = firstPdfDoc != null ? Url.Content("~/" + firstPdfDoc.FilePath.TrimStart('/')) : "";
+    string firstPdfUrl = firstPdfDoc != null ? (Url.Action("ViewPdf", "Documents", new { id = firstPdfDoc.Id }) ?? "") : "";
     string firstPdfTitle = firstPdfDoc != null ? $"{firstPdfDoc.DocumentType} ({firstPdfDoc.DocumentTask?.Title})" : "Selecciona un documento para previsualizar";
 
     decimal avgApproval = tracksList.Any() ? Math.Round(tracksList.Average(t => t.ApprovalPercentage), 1) : 0m;
@@ -194,7 +194,7 @@
                             @foreach (var doc in docsList)
                             {
                                 bool isPdfAvailable = !string.IsNullOrEmpty(doc.FilePath) && doc.FilePath != "N/A";
-                                string pdfUrl = isPdfAvailable ? Url.Content("~/" + doc.FilePath.TrimStart('/')) : "";
+                                string pdfUrl = isPdfAvailable ? (Url.Action("ViewPdf", "Documents", new { id = doc.Id }) ?? "") : "";
                                 string phaseType = doc.DocumentTask?.PhaseType ?? "General";
                                 string docTitle = string.IsNullOrWhiteSpace(doc.DocumentType) ? (doc.DocumentTask?.Title ?? "Evidencia PDF") : doc.DocumentType;
                                 bool isFirst = firstPdfDoc != null && firstPdfDoc.Id == doc.Id;
@@ -210,7 +210,10 @@
 
                                 <div class="card shadow-sm rounded-4 p-3 doc-interactive-card @(isFirst ? "active-doc" : "")"
                                      data-phase="@phaseType"
-                                     onclick="@(isPdfAvailable ? $"previewDocument('{pdfUrl}', '{docTitle.Replace("'", "\\'")}', '{doc.DocumentTask?.Title?.Replace("'", "\\'")}', this)" : "")">
+                                     data-pdf-url="@pdfUrl"
+                                     data-doc-title="@docTitle"
+                                     data-task-title="@(doc.DocumentTask?.Title ?? "")"
+                                     onclick="@(isPdfAvailable ? "previewDocument(this.getAttribute('data-pdf-url'), this.getAttribute('data-doc-title'), this.getAttribute('data-task-title'), this)" : "")">
                                     <div class="d-flex align-items-start gap-3">
                                         <div class="rounded-3 p-3 d-flex align-items-center justify-content-center shadow-sm"
                                              style="background-color: @(isPdfAvailable ? "#fee2e2" : "#f1f5f9"); min-width: 54px; height: 54px;">
@@ -278,7 +281,7 @@
                                                 @if (isPdfAvailable)
                                                 {
                                                     <button type="button" class="btn btn-sm btn-primary rounded-pill px-3 fw-bold"
-                                                            onclick="event.stopPropagation(); previewDocument('@pdfUrl', '@docTitle.Replace("'", "\\'")', '@(doc.DocumentTask?.Title?.Replace("'", "\\'"))', this.closest('.doc-interactive-card'))">
+                                                            onclick="event.stopPropagation(); const card = this.closest('.doc-interactive-card'); previewDocument(card.getAttribute('data-pdf-url'), card.getAttribute('data-doc-title'), card.getAttribute('data-task-title'), card)">
                                                         <i class="bi bi-eye-fill me-1"></i> Vista Previa
                                                     </button>
                                                     <a href="@pdfUrl" target="_blank" onclick="event.stopPropagation();" class="btn btn-sm btn-outline-danger rounded-pill px-3 fw-bold" title="Abrir PDF en pestaña nueva">

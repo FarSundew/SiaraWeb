@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="VSTest" DependsOnTargets="Build" Condition="'$(MSBuildProjectName)' == 'SIARAWEB.Tests'">
+    <Exec Command="dotnet &quot;$(TargetDir)$(TargetFileName)&quot;" ConsoleToMSBuild="true" />
+  </Target>
+</Project>
